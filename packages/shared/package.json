@@ -1,0 +1,15 @@
+{
+  "name": "@omnis/shared",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Discourse Platform - Shared Types & Interfaces",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "^5.5.4"
+  }
+}

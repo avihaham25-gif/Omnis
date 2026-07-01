@@ -1,0 +1,57 @@
+const API_BASE = import.meta.env.VITE_API_URL || '';
+
+/**
+ * API client — wraps fetch with session token header.
+ * Reads token from sessionStorage for persistence across page reloads.
+ */
+function getToken(): string | null {
+  return sessionStorage.getItem('session_token');
+}
+
+async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
+  const token = getToken();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(token ? { 'X-Session-Token': token } : {}),
+  };
+  const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+  if (!res.ok) throw new Error(`API error ${res.status}`);
+  return res.json() as Promise<T>;
+}
+
+export const api = {
+  // 23.1 — Session
+  createSession: () => apiFetch<{ token: string }>('/api/session', { method: 'POST' }),
+
+  // 23.2 — Chat rooms
+  createRoom: (subTopicId: string, systemPrompt: unknown) =>
+    apiFetch('/api/rooms', {
+      method: 'POST',
+      body: JSON.stringify({ subTopicId, systemPrompt }),
+    }),
+  getActiveRooms: () => apiFetch<{ rooms: string[] }>('/api/rooms/active'),
+  getRoomState: (roomId: string) => apiFetch(`/api/rooms/${roomId}`),
+
+  // 23.5 — Heatmap
+  getHeatmapState: () => apiFetch('/api/heatmap'),
+  getSubTopicDetails: (subTopicId: string) =>
+    apiFetch(`/api/heatmap/${encodeURIComponent(subTopicId)}`),
+
+  // 23.6 — Knowledge base / reports
+  getReports: (page: number, subTopicId?: string) =>
+    apiFetch(
+      `/api/reports?page=${page}${subTopicId ? `&subTopicId=${encodeURIComponent(subTopicId)}` : ''}`
+    ),
+
+  // 23.3 — Consensus / voting context
+  getConsensusStats: (subTopicId: string) =>
+    apiFetch(`/api/consensus/${encodeURIComponent(subTopicId)}`),
+
+  // 23.4 — Reputation
+  getReputation: () => apiFetch('/api/reputation'),
+  getReputationProfile: () => apiFetch('/api/reputation/profile'),
+
+  // 23.7 — AI suggestion
+  suggestPrompt: (subTopicId: string) =>
+    apiFetch(`/api/suggest/${encodeURIComponent(subTopicId)}`),
+};

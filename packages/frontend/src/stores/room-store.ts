@@ -1,0 +1,57 @@
+import { create } from 'zustand';
+import type { NumericAlias, ProcessedMessage, SystemPrompt } from '@omnis/shared';
+
+interface RoomState {
+  participants: NumericAlias[];
+  messages: ProcessedMessage[];
+  systemPrompt: SystemPrompt | null;
+  activeVote: { voteId: string; status: string } | null;
+  roomStatus: 'active' | 'voting' | 'closing' | null;
+  myAlias: NumericAlias | null;
+
+  // Actions
+  setParticipants: (participants: NumericAlias[]) => void;
+  addMessage: (message: ProcessedMessage) => void;
+  setSystemPrompt: (prompt: SystemPrompt) => void;
+  setActiveVote: (vote: { voteId: string; status: string } | null) => void;
+  setRoomStatus: (status: 'active' | 'voting' | 'closing' | null) => void;
+  setMyAlias: (alias: NumericAlias | null) => void;
+  addParticipant: (alias: NumericAlias) => void;
+  removeParticipant: (alias: NumericAlias) => void;
+  resetRoom: () => void;
+}
+
+export const useRoomStore = create<RoomState>((set) => ({
+  participants: [],
+  messages: [],
+  systemPrompt: null,
+  activeVote: null,
+  roomStatus: null,
+  myAlias: null,
+
+  setParticipants: (participants) => set({ participants }),
+  addMessage: (message) => set((state) => ({ messages: [...state.messages, message] })),
+  setSystemPrompt: (prompt) => set({ systemPrompt: prompt }),
+  setActiveVote: (vote) => set({ activeVote: vote }),
+  setRoomStatus: (status) => set({ roomStatus: status }),
+  setMyAlias: (alias) => set({ myAlias: alias }),
+  addParticipant: (alias) =>
+    set((state) => ({
+      participants: state.participants.includes(alias)
+        ? state.participants
+        : [...state.participants, alias],
+    })),
+  removeParticipant: (alias) =>
+    set((state) => ({
+      participants: state.participants.filter((a) => a !== alias),
+    })),
+  resetRoom: () =>
+    set({
+      participants: [],
+      messages: [],
+      systemPrompt: null,
+      activeVote: null,
+      roomStatus: null,
+      myAlias: null,
+    }),
+}));
