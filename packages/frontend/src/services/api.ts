@@ -1,4 +1,4 @@
-const API_BASE = import.meta.env.VITE_API_URL || '';
+const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:3000';
 
 /**
  * API client — wraps fetch with session token header.
@@ -15,6 +15,25 @@ async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
     ...(token ? { 'X-Session-Token': token } : {}),
   };
   const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+
+  // If 401 and we have a token, it may have expired — refresh session and retry once
+  if (res.status === 401 && path !== '/api/session') {
+    try {
+      const session = await apiFetch<{ token: string }>('/api/session', { method: 'POST' });
+      sessionStorage.setItem('session_token', session.token);
+      // Retry the original request with the new token
+      const retryHeaders: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'X-Session-Token': session.token,
+      };
+      const retryRes = await fetch(`${API_BASE}${path}`, { ...options, headers: retryHeaders });
+      if (!retryRes.ok) throw new Error(`API error ${retryRes.status}`);
+      return retryRes.json() as Promise<T>;
+    } catch {
+      throw new Error(`API error 401`);
+    }
+  }
+
   if (!res.ok) throw new Error(`API error ${res.status}`);
   return res.json() as Promise<T>;
 }

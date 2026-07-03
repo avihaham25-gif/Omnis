@@ -1,5 +1,5 @@
 import { v4 as uuidv4 } from 'uuid';
-import OpenAI from 'openai';
+import { ollamaChat } from './ollama-client.js';
 import { pool } from '../db/index.js';
 import { redis, REDIS_KEYS } from '../redis/index.js';
 import { getSubTopicReputation } from './reputation-engine.js';
@@ -92,13 +92,7 @@ export async function triggerHeatmapUpdate(report: SummaryReport): Promise<void>
   }
 }
 
-/**
- * OpenAI client instance for summary generation.
- * Configured via OPENAI_API_KEY environment variable.
- */
-const openai = new OpenAI({
-  apiKey: process.env.OPENAI_API_KEY || '',
-});
+// Ollama is used instead of OpenAI — see ollama-client.ts
 
 /**
  * Generates a summary report when a chat room closes.
@@ -181,7 +175,7 @@ export async function generateReport(
 }
 
 /**
- * Uses OpenAI to generate 5-10 concise conclusions from the discussion.
+ * Uses Ollama to generate 5-10 concise conclusions from the discussion.
  * The systemPrompt provides context about what the discussion was about.
  *
  * THEMATIC ONLY: Conclusions are about the discussion content, NOT about individuals.
@@ -201,14 +195,7 @@ export async function generateConclusions(
     .join('\n');
 
   try {
-    const response = await openai.chat.completions.create({
-      model: 'gpt-4',
-      temperature: 0.3,
-      max_tokens: 1000,
-      messages: [
-        {
-          role: 'system',
-          content: `You are a discussion summarizer. Generate 5-10 concise conclusions (מסקנות) from the following discussion.
+    const systemPrompt = `You are a discussion summarizer. Generate 5-10 concise conclusions (מסקנות) from the following discussion.
 
 DISCUSSION TOPIC/RULES:
 ${promptContext}
@@ -220,16 +207,11 @@ RULES:
 4. Do NOT reference participants by alias number
 5. Capture the key arguments, agreements, disagreements, and insights
 6. Return ONLY a JSON array of strings: ["conclusion1", "conclusion2", ...]
-7. Minimum 5, maximum 10 conclusions`,
-        },
-        {
-          role: 'user',
-          content: `Discussion messages:\n${messageTexts}`,
-        },
-      ],
-    });
+7. Minimum 5, maximum 10 conclusions`;
 
-    const text = response.choices[0]?.message?.content?.trim();
+    const userMessage = `Discussion messages:\n${messageTexts}`;
+
+    const text = await ollamaChat(systemPrompt, userMessage, { temperature: 0.3 });
     if (!text) {
       return getFallbackConclusions();
     }

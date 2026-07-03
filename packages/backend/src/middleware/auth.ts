@@ -13,11 +13,14 @@ export async function requireSession(req: Request, res: Response, next: NextFunc
     return;
   }
 
-  const isValid = await validateSession(token);
-  if (!isValid) {
-    res.status(401).json({ error: 'Invalid or expired session' });
-    return;
+  try {
+    const isValid = await validateSession(token);
+    if (!isValid) {
+      res.status(401).json({ error: 'Invalid or expired session' });
+      return;
+    }
+    next();
+  } catch {
+    res.status(503).json({ error: 'Service temporarily unavailable' });
   }
-
-  next();
 }

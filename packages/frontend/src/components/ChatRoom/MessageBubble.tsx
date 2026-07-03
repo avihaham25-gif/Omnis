@@ -13,11 +13,11 @@ interface MessageBubbleProps {
 export function MessageBubble({ message, isOwn }: MessageBubbleProps) {
   return (
     <div className={`flex ${isOwn ? 'justify-start' : 'justify-end'}`}>
-      <div className={`message-bubble ${isOwn ? 'bg-surface' : 'bg-surface-light'}`}>
+      <div className={`message-bubble ${isOwn ? 'bg-surface' : 'bg-surface-light'}`} dir="auto">
         {/* Alias indicator */}
         <span className="text-[10px] text-accent-dim block mb-0.5">#{message.senderAlias}</span>
-        {/* Message content */}
-        <p className="text-sm text-accent leading-relaxed">{message.content}</p>
+        {/* Message content — dir=auto detects Hebrew/English automatically */}
+        <p className="text-sm text-accent leading-relaxed whitespace-pre-wrap" dir="auto">{message.content}</p>
       </div>
     </div>
   );

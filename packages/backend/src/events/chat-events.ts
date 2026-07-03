@@ -99,8 +99,8 @@ export function registerChatEvents(io: SocketIOServer): void {
      *
      * PRIVACY: The RAW message is NEVER broadcast. Only the processed version.
      */
-    socket.on('send-message', async (data: { roomId: string; content: string }) => {
-      const { roomId, content } = data;
+    socket.on('send-message', async (data: { roomId: string; content: string; lang?: string }) => {
+      const { roomId, content, lang } = data;
 
       // Get sender's alias in this room
       const senderAlias = await getAlias(sessionToken, roomId);
@@ -142,6 +142,7 @@ export function registerChatEvents(io: SocketIOServer): void {
           content,
           roomId,
           senderAlias,
+          lang,
         };
 
         const processed = await processMessage(rawMessage, roomContext);
@@ -154,7 +155,7 @@ export function registerChatEvents(io: SocketIOServer): void {
 
         // Broadcast processed message to ALL room members (including sender)
         if (processed.processingType !== 'filtered') {
-          io.to(roomId).emit('new-message', processed);
+          io.to(roomId).emit('new-message', { ...processed, roomId });
         } else {
           // Only notify sender that their message was filtered
           socket.emit('message-filtered', {

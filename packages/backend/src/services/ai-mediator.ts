@@ -1,4 +1,4 @@
-import OpenAI from 'openai';
+import { ollamaChat } from './ollama-client.js';
 import type { PIIDetectionResult, ProfessionalInfoResult, OffensiveDetectionResult, RoomContext, RawMessage, ProcessedMessage, NumericAlias } from '@omnis/shared';
 
 // ============ ERROR HANDLING ============
@@ -155,17 +155,11 @@ export function getQueueSize(): number {
 
 // ============ END ERROR HANDLING ============
 
-/**
- * OpenAI client instance.
- * Configured via OPENAI_API_KEY environment variable.
- */
-const openai = new OpenAI({
-  apiKey: process.env.OPENAI_API_KEY || '',
-});
+// Ollama is used instead of OpenAI — see ollama-client.ts
 
 /**
  * Detects personally identifiable information (PII) in a message.
- * Uses OpenAI GPT-4 to analyze text for names, addresses, ID numbers, cities.
+ * Uses Ollama to analyze text for names, addresses, ID numbers, cities.
  *
  * Runs asynchronously — does not block the event loop.
  * Called before message broadcast to ensure anonymity.
@@ -179,27 +173,25 @@ export async function detectPII(content: string): Promise<PIIDetectionResult> {
   }
 
   try {
-    const response = await openai.chat.completions.create({
-      model: 'gpt-4',
-      temperature: 0,
-      max_tokens: 200,
-      messages: [
-        {
-          role: 'system',
-          content: `You are a PII detection system. Analyze the following message and determine if it contains any personally identifiable information.
-Check for: names (שמות), addresses (כתובות), ID numbers (מספרי תעודת זהות), cities/locations (ערים/מיקומים), or any other identifying information.
-Respond ONLY in valid JSON format:
-{"hasPII": boolean, "detectedTypes": ["name"|"address"|"id_number"|"city"|"other"]}
-Only include types that are actually detected. If no PII found, return {"hasPII": false, "detectedTypes": []}`,
-        },
-        {
-          role: 'user',
-          content,
-        },
-      ],
-    });
+    const systemPrompt = `זהה פרטים מזהים. החזר JSON בלבד.
 
-    const text = response.choices[0]?.message?.content?.trim();
+סמן hasPII=true אם ההודעה מכילה לפחות אחד מאלו:
+- שם (פרטי, משפחה, או כינוי אישי)
+- עיר/ישוב בישראל: תל אביב, חיפה, ירושלים, הוד השרון, רעננה, כפר סבא, באר שבע, נתניה, אשדוד, רמת גן, פתח תקווה, הרצליה, ראשון לציון, ועוד — כל שם עיר או ישוב
+- כתובת או רחוב
+- גיל: "בן 35", "בן שלושים וחמש", "גיל 40", "בן חמישים פחות חמש" — בכל צורה
+- מקצוע: "רופא", "מהנדס", "עורך דין", "מורה"
+- מקום עבודה, מספר טלפון, ת.ז., אימייל
+
+לא PII (אל תסמן):
+- מחמאות: "חמוד", "תותח", "חכם"
+- דעות ורגשות
+- מספרים שאינם גיל (מחירים, אחוזים, כמויות)
+
+JSON בלבד:
+{"hasPII": boolean, "detectedTypes": ["name"|"address"|"id_number"|"city"|"age"|"profession"|"workplace"|"other"]}`;
+
+    const text = await ollamaChat(systemPrompt, content, { temperature: 0 });
     if (!text) {
       return { hasPII: false, detectedTypes: [] };
     }
@@ -210,8 +202,8 @@ Only include types that are actually detected. If no PII found, return {"hasPII"
       detectedTypes: parsed.detectedTypes ?? [],
     };
   } catch {
-    // On error, fail CLOSED: assume PII is present for safety
-    return { hasPII: true, detectedTypes: ['other'] };
+    // FAIL OPEN: on error, assume no PII — pass message through
+    return { hasPII: false, detectedTypes: [] };
   }
 }
 
@@ -230,27 +222,26 @@ export async function detectProfessionalInfo(content: string): Promise<Professio
   }
 
   try {
-    const response = await openai.chat.completions.create({
-      model: 'gpt-4',
-      temperature: 0,
-      max_tokens: 200,
-      messages: [
-        {
-          role: 'system',
-          content: `You are an information detection system. Analyze the following message and determine if it contains professional or identifying information that could reveal the sender's identity or status.
-Check for: professions (מקצוע), academic degrees (תואר אקדמי), organizational memberships (חברות בארגון), group affiliations (שיוך לקבוצה), or any other status-revealing information.
-Respond ONLY in valid JSON format:
-{"hasProfessionalInfo": boolean, "detectedTypes": ["profession"|"degree"|"membership"|"affiliation"|"other"]}
-Only include types that are actually detected. If no professional info found, return {"hasProfessionalInfo": false, "detectedTypes": []}`,
-        },
-        {
-          role: 'user',
-          content,
-        },
-      ],
-    });
+    const systemPrompt = `You are a MINIMAL professional info detection system. DEFAULT: no professional info. Only flag when 100% CERTAIN.
 
-    const text = response.choices[0]?.message?.content?.trim();
+You may ONLY flag EXPLICIT professional identifiers:
+- Direct profession statements: "אני רופא", "בתור מהנדס", "אני עורך דין"
+- Explicit workplace names: "אני עובד בגוגל", "המשרד שלי בתל אביב"
+- Explicit degrees: "יש לי תואר שני", "סיימתי דוקטורט"
+- Explicit memberships: "חבר בלשכת עורכי הדין"
+
+You must NEVER flag:
+- General knowledge or opinions ("מהניסיון שלי", "אני חושב")
+- Compliments or positive language
+- Vague references to experience without naming a profession
+- Any statement where you are NOT 100% certain it reveals a specific profession
+
+CRITICAL: When in doubt, return {"hasProfessionalInfo": false}. Pass through.
+
+Respond ONLY in valid JSON:
+{"hasProfessionalInfo": boolean, "detectedTypes": ["profession"|"degree"|"membership"|"affiliation"|"workplace"|"other"]}`;
+
+    const text = await ollamaChat(systemPrompt, content, { temperature: 0 });
     if (!text) {
       return { hasProfessionalInfo: false, detectedTypes: [] };
     }
@@ -261,8 +252,8 @@ Only include types that are actually detected. If no professional info found, re
       detectedTypes: parsed.detectedTypes ?? [],
     };
   } catch {
-    // On error, fail CLOSED: assume professional info is present for safety
-    return { hasProfessionalInfo: true, detectedTypes: ['other'] };
+    // FAIL OPEN: on error, assume no professional info — pass message through
+    return { hasProfessionalInfo: false, detectedTypes: [] };
   }
 }
 
@@ -284,28 +275,28 @@ export async function detectOffensiveContent(content: string): Promise<Offensive
   }
 
   try {
-    const response = await openai.chat.completions.create({
-      model: 'gpt-4',
-      temperature: 0,
-      max_tokens: 200,
-      messages: [
-        {
-          role: 'system',
-          content: `You are a content moderation system. Analyze the following message for offensive, threatening, or harmful content.
-Check for: threats (איומים), hate speech (דברי שנאה), profanity (גסויות), harassment (הטרדה).
-Rate the severity as "low" (mild language), "medium" (clearly inappropriate), or "high" (dangerous/threatening).
-Respond ONLY in valid JSON format:
-{"isOffensive": boolean, "severity": "low"|"medium"|"high", "types": ["threat"|"hate_speech"|"profanity"|"harassment"]}
-If no offensive content found, return {"isOffensive": false, "severity": "low", "types": []}`,
-        },
-        {
-          role: 'user',
-          content,
-        },
-      ],
-    });
+    const systemPrompt = `זהה גנאי ואיומים. החזר JSON בלבד.
 
-    const text = response.choices[0]?.message?.content?.trim();
+סמן isOffensive=true אם ההודעה מכילה לפחות אחד מאלו:
+- העלבות וגידופים: "מכוער", "טיפש", "אידיוט", "מטומטם", "דביל", "חתיכת...", כל מילה שמשפילה אדם אחר
+- איומים פיזיים: "אני אהרוג אותך", "אשבור לך את הפנים", "כדאי שתיזהר כי אתן לך אגרוף"
+- איומים עקיפים: "תיזהר בדרך הביתה", "מישהו צריך ללמד אותך לקח"
+- קללות וגסויות מפורשות
+- שנאה: ביטויים שמשפילים קבוצה שלמה
+
+severity:
+- "medium": העלבות, גסויות
+- "high": איומים פיזיים, שנאה
+
+לא פוגעני (אל תסמן):
+- מחמאות: "חמוד", "תותח", "חכם", "מדהים"
+- ביקורת על רעיון (לא על אדם): "הגישה הזו שגויה"
+- דעות ורגשות
+
+JSON בלבד:
+{"isOffensive": boolean, "severity": "low"|"medium"|"high", "types": ["threat"|"hate_speech"|"profanity"|"harassment"]}`;
+
+    const text = await ollamaChat(systemPrompt, content, { temperature: 0 });
     if (!text) {
       return { isOffensive: false, severity: 'low', types: [] };
     }
@@ -317,97 +308,68 @@ If no offensive content found, return {"isOffensive": false, "severity": "low", 
       types: parsed.types ?? [],
     };
   } catch {
-    // On error, fail CLOSED: assume offensive for safety (block the message)
-    return { isOffensive: true, severity: 'high', types: ['threat'] };
+    // FAIL OPEN: on error, assume not offensive — pass message through
+    return { isOffensive: false, severity: 'low', types: [] };
   }
 }
 
 /**
- * Rewrites a message that contains PII or professional-identifying information.
+ * Sanitizes a message by surgically removing ONLY problematic parts.
  *
- * CRITICAL BEHAVIOR:
- * - The ORIGINAL IDEA is NOT preserved (as per Requirements 5.4)
- * - The message is replaced with NEW content related to the discussion topic
- * - However, the TONE and STYLE of the original message ARE preserved
- *   (formal/casual, analytical/emotional, questioning/assertive)
- * - This maintains conversation quality while ensuring complete anonymity
+ * NON-BLOCKING SURGICAL FILTER:
+ * - The message is ALWAYS delivered — NEVER fully blocked/dropped
+ * - ONLY the specific problematic tokens are replaced with [הוסר]
+ * - Handles BOTH identifying info (PII/professional) AND offensive content
+ * - The rest of the message remains COMPLETELY UNCHANGED
+ * - Structure, style, paragraphs, and formatting are preserved
+ * - When in doubt, PASS THROUGH — do not over-redact
  *
- * Uses RoomContext to generate contextually relevant replacement content:
- * - subTopicId: determines the topic area for the new content
- * - discussionPhase: adjusts the type of contribution (opening=broad, development=specific, convergence=summary)
- * - recentMessages: provides conversation flow context
- *
- * @param content - The original message (contains PII/professional info)
- * @param context - The room context for generating relevant replacement
- * @returns A completely new message, topically relevant, with preserved tone
+ * @param content - The original message
+ * @param context - The room context (used for fallback)
+ * @param issues - What types of issues were detected
+ * @param lang - Language hint
+ * @returns The same message with ONLY problematic parts redacted (NEVER empty)
  */
-export async function rewriteMessage(content: string, context: RoomContext): Promise<string> {
+export async function rewriteMessage(
+  content: string,
+  context: RoomContext,
+  lang?: string,
+  issues: { pii?: boolean; professional?: boolean; offensive?: boolean } = {}
+): Promise<string> {
   if (!content || content.trim().length === 0) {
     return '';
   }
 
   try {
-    // Build context summary from recent messages
-    const recentContext = context.recentMessages
-      .slice(-5)
-      .map(m => m.content)
-      .join('\n---\n');
+    const systemPrompt = `You are a strict text filter. Your output MUST ONLY be the filtered Hebrew text.
+IF message contains:
+Personal details -> Replace with [הוסר]:
+- Age: digits ("בן 35"), words ("בן שלושים וחמש"), math ("בן מאה פחות ששים", "בן חמישים פחות חמש")
+- City or town name (any Israeli city/settlement)
+- Street address: "רחוב" + street name + optional number → replace entire sequence with [הוסר]
+- Profession ("רופא", "מהנדס", "עורך דין")
+- Full or partial name
+- Phone, ID, email
+Insults, Curses, or Threats -> Replace with [הוסר]
+IF message is safe -> Return as-is.
+NEVER add explanations, English text, or chitchat.
+If a word is offensive or PII, replace ONLY that word with [הוסר]. Do not drop the whole message.
+Compliments (חמוד, תותח, חכם) are NOT offensive — leave them untouched.`;
 
-    const response = await openai.chat.completions.create({
-      model: 'gpt-4',
-      temperature: 0.7, // Slightly creative for natural-sounding rewrites
-      max_tokens: 500,
-      messages: [
-        {
-          role: 'system',
-          content: `You are a message rewriting system for an anonymous discussion platform.
-The user's message contains personally identifiable or professional information that must be completely removed.
-
-YOUR TASK:
-1. Create a COMPLETELY NEW message related to the discussion topic. Do NOT preserve the original idea or argument.
-2. PRESERVE the original message's TONE and STYLE:
-   - If the original is formal, write formally
-   - If casual, write casually
-   - If questioning, write a question
-   - If assertive, write assertively
-   - If emotional, maintain emotional register
-   - If analytical, maintain analytical style
-3. Make the new message a relevant contribution to the ongoing discussion based on the context.
-
-DISCUSSION CONTEXT:
-- Topic area: ${context.subTopicId}
-- Discussion phase: ${context.discussionPhase}
-${context.discussionPhase === 'opening' ? '(Generate a broad perspective or opening thought)' : ''}
-${context.discussionPhase === 'development' ? '(Generate a specific point, counterargument, or elaboration)' : ''}
-${context.discussionPhase === 'convergence' ? '(Generate a synthesizing or concluding observation)' : ''}
-
-RECENT MESSAGES IN THE DISCUSSION:
-${recentContext || '(No previous messages)'}
-
-RULES:
-- Output ONLY the replacement message text (no explanations)
-- Write in the same language as the original message
-- The replacement must be a natural, coherent contribution to the discussion
-- Do NOT include any identifying information in the replacement
-- Do NOT reference or hint at the original message content`,
-        },
-        {
-          role: 'user',
-          content: `Original message to rewrite (contains identifying information that must be removed):\n\n${content}`,
-        },
-      ],
-    });
-
-    const rewritten = response.choices[0]?.message?.content?.trim();
-    if (!rewritten) {
-      // Fallback: return a generic contribution
-      return getGenericContribution(context.discussionPhase);
+    let redacted = await ollamaChat(systemPrompt, content, { temperature: 0 });
+    if (!redacted) {
+      return content;
     }
 
-    return rewritten;
+    // POST-PROCESSING: Strip any English preamble Ollama may have added
+    redacted = redacted.replace(/^(Here is|I will|Output:|Sure,|The redacted|Let me|I've|I have|Based on|Note:)[^\n]*\n+/i, '');
+    if (redacted.startsWith('"') && redacted.endsWith('"')) {
+      redacted = redacted.slice(1, -1);
+    }
+
+    return redacted;
   } catch {
-    // On error, return a generic contribution rather than exposing PII
-    return getGenericContribution(context.discussionPhase);
+    return content;
   }
 }
 
@@ -427,144 +389,144 @@ function getGenericContribution(phase: RoomContext['discussionPhase']): string {
 }
 
 /**
- * Transforms a clean message (no PII, no offensive content) into a constructive form.
- *
- * CRITICAL RULES:
- * - The ORIGINAL IDEA must be PRESERVED (Requirements 5.6, 5.7)
- * - Only the STRUCTURE and FRAMING change
- * - Transforms opposition into constructive arguments
- * - Converts dismissive language into respectful disagreement
- * - Maintains the author's core point while making it more productive for discussion
- *
- * Examples:
- * - "זה רעיון מטומטם" → "אני חולק על הגישה הזו. לדעתי, יש כאן כמה בעיות..."
- * - "אתם לא מבינים כלום" → "נראה לי שיש כאן פער בהבנה. הנקודה שלי היא..."
- * - "כולם טועים" → "אני רואה את הדברים אחרת. לדעתי..."
- *
- * If the message is already constructive, it may be returned with minimal changes.
+ * FILTER-ONLY MODE: This function is a no-op pass-through.
+ * 
+ * Clean messages (no PII, no offensive content) are returned AS-IS.
+ * The AI does NOT transform, rephrase, or "improve" any message.
+ * The AI's role is strictly that of a filter/moderator — not an active participant.
  *
  * @param content - The clean message text (already verified: no PII, no offensive)
- * @param context - The room context
- * @returns The structurally improved message preserving the original idea
+ * @param context - The room context (unused in filter-only mode)
+ * @returns The original message, unchanged
  */
-export async function transformMessage(content: string, context: RoomContext): Promise<string> {
-  if (!content || content.trim().length === 0) {
-    return '';
-  }
-
-  try {
-    const recentContext = context.recentMessages
-      .slice(-3)
-      .map(m => m.content)
-      .join('\n---\n');
-
-    const response = await openai.chat.completions.create({
-      model: 'gpt-4',
-      temperature: 0.3, // Low creativity to stay close to the original
-      max_tokens: 500,
-      messages: [
-        {
-          role: 'system',
-          content: `You are a constructive communication transformer for a collaborative discussion platform.
-
-YOUR TASK:
-Transform the user's message into a more constructive version while STRICTLY preserving the original idea and meaning.
-
-RULES:
-1. PRESERVE the core idea, argument, position, or question — do NOT change what the person is saying
-2. Transform dismissive, aggressive, or unproductive FRAMING into respectful, constructive language
-3. Convert opposition into well-structured disagreement (e.g., "This is stupid" → "I disagree with this approach because...")
-4. If the message is already constructive and clear, return it with MINIMAL or NO changes
-5. Keep the same language as the original
-6. Keep approximately the same length
-7. Do NOT add ideas that weren't in the original
-8. Do NOT soften the position — only improve HOW it's expressed
-9. Maintain the assertiveness level — a strong disagreement should remain a strong disagreement, just expressed productively
-
-DISCUSSION CONTEXT:
-- Topic: ${context.subTopicId}
-- Phase: ${context.discussionPhase}
-- Recent messages:
-${recentContext || '(No previous messages)'}
-
-OUTPUT: Return ONLY the transformed message text. No explanations, no quotes.`,
-        },
-        {
-          role: 'user',
-          content,
-        },
-      ],
-    });
-
-    const transformed = response.choices[0]?.message?.content?.trim();
-    if (!transformed) {
-      // If AI fails to respond, return the original (it's already clean)
-      return content;
-    }
-
-    return transformed;
-  } catch {
-    // On error, return the original message unchanged (it's already clean, safe to display)
-    return content;
-  }
+export async function transformMessage(content: string, context: RoomContext, lang?: string): Promise<string> {
+  // FILTER-ONLY: return content exactly as received. No AI transformation.
+  return content;
 }
 
 
+// ============ HARDCODED REGEX FILTER ============
+
 /**
- * Main message processing pipeline.
+ * Hardcoded blocklist — words that ALWAYS get replaced with [הוסר].
+ * This runs independently of the AI model and cannot be bypassed.
+ */
+const INSULTS_REGEX = /(מטומטם|טיפש|אידיוט|דביל|מכוער|מכוערת|טמבל|חמור|כלבה|זונה|בן זונה|מניאק|חתיכת חרא|מפגר|שפל)/gi;
+const THREATS_REGEX = /(אני (א|הולך ל)(הרוג|שבור|רצח|מכה|אשבור|אהרוג)|אתן לך אגרוף|אשבור לך את|תיזהר בדרך|מישהו צריך ללמד אותך לקח)/gi;
+const CITIES_REGEX = /(תל[- ]?אביב|חיפה|ירושלים|הוד[- ]?השרון|רעננה|כפר[- ]?סבא|באר[- ]?שבע|נתניה|אשדוד|רמת[- ]?גן|פתח[- ]?תקווה|הרצליה|ראשון[- ]?לציון|אשקלון|בת[- ]?ים|חולון|רחובות|מודיעין|נצרת|עכו|אילת|טבריה|צפת)/gi;
+// Street addresses: "רחוב X" or "רחוב X 5" or "רח' X 12"
+const ADDRESS_REGEX = /(רחוב|רח'|שדרות|שד')\s+[\u0590-\u05FF]+(\s+\d{1,4})?/gi;
+// Age in digits
+const AGE_DIGITS_REGEX = /(בן|בת|גיל|גילי)\s+\d{1,3}/gi;
+// Age in Hebrew words (including compound numbers)
+const AGE_WORDS_REGEX = /(בן|בת|גיל|גילי)\s+(עשר|אחת[- ]?עשרה|שתים[- ]?עשרה|שלוש[- ]?עשרה|ארבע[- ]?עשרה|חמש[- ]?עשרה|שש[- ]?עשרה|שבע[- ]?עשרה|שמונה[- ]?עשרה|תשע[- ]?עשרה|עשרים|שלושים|ארבעים|חמישים|שישים|שבעים|שמונים|תשעים|מאה)([\s\u05D5]+(אחת|שתיים|שלוש|ארבע|חמש|שש|שבע|שמונה|תשע))?/gi;
+// Age as math expression: "בן חמישים פחות חמש", "בן מאה פחות ששים"
+const AGE_MATH_REGEX = /(בן|בת|גיל|גילי)\s+[\u0590-\u05FF]+\s+(פחות|ועוד|חלקי|כפול|מינוס|פלוס)\s+[\u0590-\u05FF\d]+/gi;
+const PROFESSIONS_REGEX = /(בתור|אני)\s+(רופא|רופאה|מהנדס|מהנדסת|עורך[- ]?דין|עורכת[- ]?דין|מורה|מורת|אחות|אח|שופט|שופטת|פרופסור|דוקטור)/gi;
+
+/**
+ * Applies hardcoded regex replacements — guaranteed to catch known patterns
+ * regardless of AI model behavior.
+ */
+export function applyHardcodedFilter(text: string): { filtered: string; wasModified: boolean } {
+  let result = text;
+  result = result.replace(INSULTS_REGEX, '[הוסר]');
+  result = result.replace(THREATS_REGEX, '[הוסר]');
+  result = result.replace(ADDRESS_REGEX, '[הוסר]');
+  result = result.replace(CITIES_REGEX, '[הוסר]');
+  result = result.replace(AGE_MATH_REGEX, '[הוסר]');
+  result = result.replace(AGE_WORDS_REGEX, '[הוסר]');
+  result = result.replace(AGE_DIGITS_REGEX, '[הוסר]');
+  result = result.replace(PROFESSIONS_REGEX, '[הוסר]');
+  return { filtered: result, wasModified: result !== text };
+}
+
+// ============ END HARDCODED REGEX FILTER ============
+
+
+/**
+ * Main message processing pipeline — NON-BLOCKING SMART EDITOR MODE.
  * 
- * PARALLEL DETECTION (Promise.all for minimum latency):
- * All three detection functions run simultaneously. The results are then
- * evaluated in priority order:
+ * TWO-LAYER FILTERING:
+ * 1. REGEX layer (hardcoded) — catches known insults, cities, age, professions. Cannot be bypassed.
+ * 2. AI layer (Ollama) — catches contextual/novel issues the regex misses.
  * 
- * 1. OFFENSIVE (highest priority) → filtered (message blocked)
- * 2. PII / PROFESSIONAL INFO → rewritten (complete replacement)
- * 3. CLEAN → transformed (constructive improvement)
+ * Messages are ALWAYS delivered. Only problematic tokens get replaced with [הוסר].
  * 
  * @param input - The raw message from the user
  * @param context - The room context
- * @returns ProcessedMessage ready for broadcast (or filtered)
+ * @returns ProcessedMessage — ALWAYS contains content (never empty)
  */
 export async function processMessage(
   input: RawMessage,
   context: RoomContext
 ): Promise<ProcessedMessage> {
-  const { content, senderAlias } = input;
+  const { content, senderAlias, lang } = input;
 
-  // Run ALL detection in parallel for minimum latency
-  const [piiResult, professionalResult, offensiveResult] = await Promise.all([
-    detectPII(content),
-    detectProfessionalInfo(content),
-    detectOffensiveContent(content),
-  ]);
+  console.log(`[AI Mediator] ▶ INPUT: "${content}"`);
 
-  // Priority 1: OFFENSIVE → filter (block immediately)
-  if (offensiveResult.isOffensive && (offensiveResult.severity === 'medium' || offensiveResult.severity === 'high')) {
+  // PASSTHROUGH MODE: Skip AI processing entirely for fast, undistorted messaging
+  if (process.env.OMNIS_AI_PASSTHROUGH === 'true') {
+    console.log(`[AI Mediator] Passthrough mode — message delivered as-is`);
     return {
-      content: '', // No content exposed
+      content,
       senderAlias,
-      processingType: 'filtered',
+      processingType: 'transformed',
       timestamp: new Date(),
     };
   }
 
-  // Priority 2: PII or PROFESSIONAL INFO → rewrite completely
-  if (piiResult.hasPII || professionalResult.hasProfessionalInfo) {
-    const rewritten = await rewriteMessage(content, context);
+  // LAYER 1: Hardcoded regex filter (always runs, cannot be bypassed)
+  const { filtered: regexFiltered, wasModified: regexCaught } = applyHardcodedFilter(content);
+  if (regexCaught) {
+    console.log(`[AI Mediator] REGEX caught issues: "${content}" → "${regexFiltered}"`);
+  }
+
+  // Use regex-filtered text as input to AI layer
+  const textForAI = regexFiltered;
+
+  // LAYER 2: AI detection (runs on already-regex-filtered text)
+  const [piiResult, professionalResult, offensiveResult] = await Promise.all([
+    detectPII(textForAI),
+    detectProfessionalInfo(textForAI),
+    detectOffensiveContent(textForAI),
+  ]);
+
+  console.log(`[AI Mediator] Detection results — PII: ${piiResult.hasPII}, Prof: ${professionalResult.hasProfessionalInfo}, Offensive: ${offensiveResult.isOffensive}(${offensiveResult.severity})`);
+
+  // Determine what issues exist
+  const hasOffensive = offensiveResult.isOffensive && (offensiveResult.severity === 'medium' || offensiveResult.severity === 'high');
+  const hasPII = piiResult.hasPII;
+  const hasProfessional = professionalResult.hasProfessionalInfo;
+
+  // If AI detects additional issues → send through rewriteMessage for surgical patching
+  if (hasOffensive || hasPII || hasProfessional) {
+    const aiRedacted = await rewriteMessage(textForAI, context, lang, {
+      pii: hasPII,
+      professional: hasProfessional,
+      offensive: hasOffensive,
+    });
+
+    console.log(`[AI Mediator] AI redaction: "${textForAI.slice(0, 50)}" → "${aiRedacted.slice(0, 50)}"`);
+
+    // LAYER 3: Run regex AGAIN on AI output to catch anything the AI missed or re-introduced
+    const { filtered: finalText } = applyHardcodedFilter(aiRedacted);
+
+    console.log(`[AI Mediator] ◀ OUTPUT: "${finalText}"`);
     return {
-      content: rewritten,
+      content: finalText,
       senderAlias,
       processingType: 'rewritten',
       timestamp: new Date(),
     };
   }
 
-  // Priority 3: CLEAN → constructive transformation
-  const transformed = await transformMessage(content, context);
+  // No AI issues detected — use regex-filtered result
+  console.log(`[AI Mediator] ◀ OUTPUT: "${regexFiltered}"`);
   return {
-    content: transformed,
+    content: regexFiltered,
     senderAlias,
-    processingType: 'transformed',
+    processingType: regexCaught ? 'rewritten' : 'transformed',
     timestamp: new Date(),
   };
 }

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import { getSocket } from '../../services/socket-manager';
 
 interface MessageInputProps {
@@ -8,28 +8,62 @@ interface MessageInputProps {
 
 /**
  * MessageInput — text input for sending messages.
- * Shows "processing..." state while AI processes the message.
+ * Focus is managed via setTimeout to avoid interfering with React's render cycle.
  */
 export function MessageInput({ roomId, disabled }: MessageInputProps) {
   const [text, setText] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  /** Safely return focus after DOM has updated */
+  const refocus = () => {
+    setTimeout(() => inputRef.current?.focus(), 50);
+  };
 
   const handleSend = () => {
     if (!text.trim() || isProcessing) return;
 
     const socket = getSocket();
-    if (!socket) return;
+    if (!socket) {
+      console.warn('[MessageInput] Socket not connected');
+      return;
+    }
 
-    socket.emit('send-message', { roomId, content: text.trim() });
-    setText('');
+    const messageContent = text.trim();
+
+    // Update state
     setIsProcessing(true);
+    setText('');
 
-    // Listen for processing complete
-    socket.once('message-processing', (data: { status: string }) => {
+    // Focus after DOM settles (not during render)
+    refocus();
+
+    // Listen for processing status
+    const handleProcessingStatus = (data: { status: string }) => {
       if (data.status === 'complete' || data.status === 'error') {
         setIsProcessing(false);
+        socket.off('message-processing', handleProcessingStatus);
+        refocus();
       }
+    };
+    socket.on('message-processing', handleProcessingStatus);
+
+    // Also handle 'message-filtered' (message was blocked by AI)
+    socket.once('message-filtered', () => {
+      setIsProcessing(false);
+      socket.off('message-processing', handleProcessingStatus);
+      refocus();
     });
+
+    // Send the message with browser language
+    const lang = navigator.language?.split('-')[0] || 'en';
+    socket.emit('send-message', { roomId, content: messageContent, lang });
+
+    // Safety timeout — if no response in 15s, reset processing state
+    setTimeout(() => {
+      setIsProcessing(false);
+      socket.off('message-processing', handleProcessingStatus);
+    }, 15000);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -46,6 +80,7 @@ export function MessageInput({ roomId, disabled }: MessageInputProps) {
       )}
       <div className="flex items-center gap-2">
         <input
+          ref={inputRef}
           type="text"
           value={text}
           onChange={(e) => setText(e.target.value)}

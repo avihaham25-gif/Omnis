@@ -7,6 +7,7 @@ import heatmapRouter from './routes/heatmap.js';
 import knowledgeRouter from './routes/knowledge.js';
 import reputationRouter from './routes/reputation.js';
 import suggestRouter from './routes/suggest.js';
+import trendsRouter from './routes/trends.js';
 import { requireSession } from './middleware/auth.js';
 import { registerChatEvents } from './events/chat-events.js';
 import { registerVotingReputationEvents } from './events/voting-reputation-events.js';
@@ -25,7 +26,7 @@ app.use(express.json({ limit: '10kb' })); // Small limit — messages are short
 
 // --- CORS middleware ---
 app.use((_req, res, next) => {
-  const origin = process.env.CORS_ORIGIN || '*';
+  const origin = process.env.CORS_ORIGIN || 'http://localhost:5174';
   res.setHeader('Access-Control-Allow-Origin', origin);
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Session-Token');
@@ -57,12 +58,21 @@ app.get('/health', (_req, res) => {
 // --- Public routes (no auth required) ---
 app.use('/api/session', sessionRouter);
 app.use('/api/heatmap', heatmapRouter);
+app.use('/api/trends', trendsRouter);
 app.use('/api', knowledgeRouter); // /api/reports, /api/consensus/:subTopicId
 
 // --- Protected routes (require valid session) ---
 app.use('/api/rooms', requireSession, roomsRouter);
 app.use('/api/reputation', requireSession, reputationRouter);
 app.use('/api/suggest', requireSession, suggestRouter);
+
+// --- Global error handler (catches unhandled errors from async routes) ---
+app.use((err: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  console.error(`[Server] Unhandled error: ${err.name}`);
+  if (!res.headersSent) {
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
 
 /**
  * HTTP server wrapping Express.
@@ -79,7 +89,7 @@ const httpServer = createServer(app);
  */
 const io = new SocketIOServer(httpServer, {
   cors: {
-    origin: process.env.CORS_ORIGIN || '*',
+    origin: process.env.CORS_ORIGIN || 'http://localhost:5174',
     methods: ['GET', 'POST'],
   },
   // PRIVACY: Don't serve client bundle (reduces surface area)

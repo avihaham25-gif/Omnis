@@ -2,38 +2,87 @@ import { useEffect } from 'react';
 import { useSessionStore } from '../stores/session-store';
 import { useRoomStore } from '../stores/room-store';
 import { getSocket } from '../services/socket-manager';
-import type { NumericAlias } from '@omnis/shared';
+import { api } from '../services/api';
+import type { NumericAlias, SystemPrompt } from '@omnis/shared';
 
 /**
  * Manages the full join → leave lifecycle for a specific chat room.
- * - Emits `join-room` on mount; sets alias + currentRoomId on success.
+ * - Sets currentRoomId immediately for UI display.
+ * - Fetches room state (system prompt, participants) from REST API.
+ * - Emits `join-room` via WebSocket; sets alias on success.
+ * - Retries join if socket connects late.
  * - Emits `leave-room` on unmount and resets all room state.
- *
- * Requirements: 5.1
  */
 export function useRoom(roomId: string) {
   const { setCurrentRoom } = useSessionStore();
-  const { setMyAlias, resetRoom } = useRoomStore();
+  const { setMyAlias, setSystemPrompt, setParticipants, setRoomStatus, resetRoom } = useRoomStore();
 
   useEffect(() => {
-    const socket = getSocket();
-    if (!socket || !roomId) return;
+    if (!roomId) return;
 
-    // Join the room — server responds with alias assignment
-    socket.emit(
-      'join-room',
-      { roomId },
-      (result: { success: boolean; alias?: NumericAlias }) => {
-        if (result.success && result.alias != null) {
-          setMyAlias(result.alias);
-          setCurrentRoom(roomId);
-        }
+    // Set currentRoomId immediately so ChatRoom renders the UI
+    setCurrentRoom(roomId);
+
+    // 1. Fetch room state from REST API (system prompt, participants, status)
+    api.getRoomState(roomId)
+      .then((state: unknown) => {
+        const roomState = state as {
+          systemPrompt?: SystemPrompt;
+          participants?: NumericAlias[];
+          status?: string;
+        };
+        if (roomState.systemPrompt) setSystemPrompt(roomState.systemPrompt);
+        if (roomState.participants) setParticipants(roomState.participants);
+        if (roomState.status) setRoomStatus(roomState.status as 'active' | 'voting' | 'closing');
+      })
+      .catch(() => {
+        // Room state not available — that's ok, WebSocket will populate
+      });
+
+    // 2. Join via WebSocket for real-time events
+    const attemptJoin = () => {
+      const socket = getSocket();
+      if (!socket) {
+        const retryTimer = setTimeout(attemptJoin, 500);
+        return () => clearTimeout(retryTimer);
       }
-    );
+
+      if (!socket.connected) {
+        const onConnect = () => {
+          joinRoom(socket);
+          socket.off('connect', onConnect);
+        };
+        socket.on('connect', onConnect);
+        return () => socket.off('connect', onConnect);
+      }
+
+      joinRoom(socket);
+      return undefined;
+    };
+
+    const joinRoom = (socket: ReturnType<typeof getSocket>) => {
+      if (!socket) return;
+      console.log('[useRoom] Emitting join-room for:', roomId);
+      socket.emit(
+        'join-room',
+        { roomId },
+        (result: { success: boolean; alias?: NumericAlias }) => {
+          console.log('[useRoom] join-room response:', result);
+          if (result.success && result.alias != null) {
+            setMyAlias(result.alias);
+          }
+        }
+      );
+    };
+
+    const cleanup = attemptJoin();
 
     return () => {
-      // Leave room on unmount (navigate away / tab close)
-      socket.emit('leave-room', { roomId });
+      if (typeof cleanup === 'function') cleanup();
+      const socket = getSocket();
+      if (socket?.connected) {
+        socket.emit('leave-room', { roomId });
+      }
       resetRoom();
       setCurrentRoom(null);
     };

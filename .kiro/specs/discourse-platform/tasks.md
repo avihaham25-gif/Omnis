@@ -164,7 +164,7 @@
     - החזרת `PIIDetectionResult` / `ProfessionalInfoResult`
     - _Requirements: 5.2, 5.3_
 
-  - [~] 7.2 מימוש detectOffensiveContent
+  - [ ] 7.2 מימוש detectOffensiveContent
     - מימוש `detectOffensiveContent(content)`: זיהוי איומים, hate speech, profanity
     - החזרת `OffensiveDetectionResult` עם severity ו-types
     - _Requirements: 5.5_

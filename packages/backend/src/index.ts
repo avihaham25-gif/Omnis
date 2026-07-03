@@ -1,11 +1,9 @@
-import express from 'express';
+import { app, startServer } from './server.js';
 
-const app = express();
+// Start the full server (Express + Socket.IO + all routes)
+if (process.env.NODE_ENV !== 'test') {
+  startServer();
+}
 
-app.use(express.json());
-
-app.get('/health', (_req, res) => {
-  res.json({ status: 'ok', timestamp: new Date().toISOString() });
-});
-
+// Re-export app for testing (supertest imports this)
 export default app;

@@ -1,10 +1,6 @@
-import OpenAI from 'openai';
+import { ollamaChat } from './ollama-client.js';
 import { pool } from '../db/index.js';
 import type { SuggestedPrompt, SystemPrompt } from '@omnis/shared';
-
-const openai = new OpenAI({
-  apiKey: process.env.OPENAI_API_KEY || '',
-});
 
 const MIN_REPORTS_FOR_HISTORICAL = 3; // Need at least 3 reports to use historical data
 
@@ -87,14 +83,7 @@ async function generateHistoricalSuggestion(
   const confidence = Math.min(reports.length / 10, 0.95); // Max 0.95
 
   try {
-    const response = await openai.chat.completions.create({
-      model: 'gpt-4',
-      temperature: 0.5,
-      max_tokens: 800,
-      messages: [
-        {
-          role: 'system',
-          content: `You are a discussion facilitator for an anonymous debate platform.
+    const systemPrompt = `You are a discussion facilitator for an anonymous debate platform.
 Generate a system prompt (נקודות מוצא לדיון) for a new discussion room.
 
 PRINCIPLES:
@@ -118,16 +107,11 @@ ${allConclusions.slice(0, 15).map(c => `- ${c}`).join('\n')}
 OUTPUT FORMAT:
 Return ONLY a JSON object:
 {"clauses": [{"content": "clause text"}, ...]}
-Each clause should be a discussion point, question, or framing principle.`,
-        },
-        {
-          role: 'user',
-          content: `Generate a system prompt for a new discussion about "${subTopicName}" that will encourage deep, constructive thinking.`,
-        },
-      ],
-    });
+Each clause should be a discussion point, question, or framing principle.`;
 
-    const text = response.choices[0]?.message?.content?.trim();
+    const userMessage = `Generate a system prompt for a new discussion about "${subTopicName}" that will encourage deep, constructive thinking.`;
+
+    const text = await ollamaChat(systemPrompt, userMessage, { temperature: 0.5 });
     if (!text) {
       return generateGenericSuggestion(subTopicName, superTopicName);
     }

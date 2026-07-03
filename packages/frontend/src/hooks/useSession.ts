@@ -20,26 +20,26 @@ export function useSession() {
 
   useEffect(() => {
     const initSession = async () => {
-      // Reuse existing token from a previous page load in this tab
+      // Always create a fresh session to ensure Redis has it
+      // (covers case where Redis was restarted and old token is invalid)
       const existing = sessionStorage.getItem('session_token');
-      if (existing) {
-        setSessionToken(existing);
-        connectSocket();
-        return;
-      }
-
+      
       try {
         const { token } = await api.createSession();
         sessionStorage.setItem('session_token', token);
         setSessionToken(token);
-        // WebSocket connects ONLY after token is available
+        console.log('[Session] Token created:', token.slice(0, 8) + '...');
         connectSocket();
       } catch {
+        // Fallback: try to use existing token
+        if (existing) {
+          setSessionToken(existing);
+          connectSocket();
+        }
         console.error('[Session] Failed to create session');
       }
     };
 
-    // Only run if we don't already have a token in Zustand
     if (!sessionToken) {
       void initSession();
     }

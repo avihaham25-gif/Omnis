@@ -1,6 +1,7 @@
 import { io, Socket } from 'socket.io-client';
 import { useSessionStore } from '../stores/session-store';
 import { useRoomStore } from '../stores/room-store';
+import { useSidebarStore } from '../stores/sidebar-store';
 import { useHeatmapStore } from '../stores/heatmap-store';
 import type { ProcessedMessage, NumericAlias, SystemPrompt } from '@omnis/shared';
 
@@ -23,14 +24,29 @@ export function connectSocket(): Socket {
     return socket;
   }
 
+  // Disconnect existing socket if it's in a bad state
+  if (socket) {
+    socket.disconnect();
+    socket = null;
+  }
+
+  console.log('[Socket] Connecting with token:', token ? token.slice(0, 8) + '...' : 'NONE');
+
   socket = io(API_URL, {
     auth: { token },
     reconnection: true,
-    reconnectionAttempts: 3,
+    reconnectionAttempts: 5,
     reconnectionDelay: 1000,
     reconnectionDelayMax: 5000,
-    // PRIVACY: Don't send extra headers
     extraHeaders: {},
+  });
+
+  socket.on('connect', () => {
+    console.log('[Socket] Connected! id:', socket?.id);
+  });
+
+  socket.on('connect_error', (err) => {
+    console.warn('[Socket] Connection error:', err.message);
   });
 
   // --- Chat Room Events ---
@@ -42,8 +58,15 @@ export function connectSocket(): Socket {
     useRoomStore.getState().removeParticipant(data.alias);
   });
 
-  socket.on('new-message', (message: ProcessedMessage) => {
-    useRoomStore.getState().addMessage(message);
+  socket.on('new-message', (message: ProcessedMessage & { roomId?: string }) => {
+    console.log('[Socket] Received new-message:', message.content?.slice(0, 30), 'roomId:', message.roomId);
+    // If this message belongs to a sidebar-managed chat, don't push to global store
+    // (the SidebarChatPanel handles it independently)
+    const sidebarChats = useSidebarStore.getState().chats;
+    const isSidebarChat = message.roomId && sidebarChats.some(c => c.roomId === message.roomId);
+    if (!isSidebarChat) {
+      useRoomStore.getState().addMessage(message);
+    }
   });
 
   socket.on('message-processing', (_data: { roomId: string; status: string }) => {
@@ -101,6 +124,10 @@ export function connectSocket(): Socket {
   // --- Error Handling ---
   socket.on('error', (data: { message: string }) => {
     console.warn(`[Socket] Error: ${data.message}`);
+    // If error is about invalid session, refresh token
+    if (data.message === 'Invalid session') {
+      console.log('[Socket] Token invalid — will reconnect on next action');
+    }
   });
 
   socket.on('disconnect', (reason) => {

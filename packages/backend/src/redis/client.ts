@@ -6,14 +6,23 @@ import Redis from 'ioredis';
  * SECURITY: Never logs connection strings or credentials.
  */
 function createRedisClient(): Redis {
+  const options = {
+    lazyConnect: true,
+    maxRetriesPerRequest: 3,
+    retryStrategy(times: number) {
+      if (times > 3) return null; // Stop retrying after 3 attempts
+      return Math.min(times * 200, 2000);
+    },
+  };
+
   if (process.env.REDIS_URL) {
-    return new Redis(process.env.REDIS_URL, { lazyConnect: true });
+    return new Redis(process.env.REDIS_URL, options);
   }
   return new Redis({
     host: process.env.REDIS_HOST || 'localhost',
     port: parseInt(process.env.REDIS_PORT || '6379', 10),
     password: process.env.REDIS_PASSWORD || undefined,
-    lazyConnect: true,
+    ...options,
   });
 }
 

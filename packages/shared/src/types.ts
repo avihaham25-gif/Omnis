@@ -36,6 +36,7 @@ export interface RawMessage {
   content: string;
   roomId: string;
   senderAlias: NumericAlias;
+  lang?: string; // User's browser language (e.g., 'he', 'en')
 }
 
 export interface ProcessedMessage {
