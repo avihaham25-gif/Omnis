@@ -1,11 +1,10 @@
 import { BrowserRouter, Routes, Route, useParams } from 'react-router-dom';
 import { AppLayout } from './layouts/AppLayout';
 import { KnowledgePage } from './pages/KnowledgePage';
-import { HeatmapCanvas } from './components/Heatmap/HeatmapCanvas';
+import { HeatmapPage } from './components/Heatmap/HeatmapPage';
 import { TrendsSection } from './components/Dashboard/TrendsSection';
 import { ChatRoom } from './components/ChatRoom/ChatRoom';
 import { useSession } from './hooks/useSession';
-import { useHeatmap } from './hooks/useHeatmap';
 import { useRoom } from './hooks/useRoom';
 
 /**
@@ -21,7 +20,7 @@ const ALL_CATEGORIES = [
  */
 function DashboardPage() {
   return (
-    <div className="space-y-8 max-w-[1400px] mx-auto">
+    <div className="space-y-8 w-full">
       {/* Header */}
       <div>
         <h1 className="text-2xl font-bold text-white mb-1">דשבורד</h1>
@@ -60,19 +59,6 @@ function DashboardPage() {
 
       {/* Live trends from API (with built-in filter bar) */}
       <TrendsSection />
-    </div>
-  );
-}
-
-/**
- * Heatmap page — loads initial data and subscribes to live updates.
- */
-function HeatmapPage() {
-  useHeatmap();
-  return (
-    <div>
-      <h1 className="text-xl font-semibold text-accent-bright mb-4">מפת חום</h1>
-      <HeatmapCanvas />
     </div>
   );
 }

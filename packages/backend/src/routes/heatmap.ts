@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { getHeatmapState, getSubTopicDetails } from '../services/heatmap-aggregator.js';
+import { getHeatmapState, getSubTopicDetails, getTimelineSnapshot, getTimelineRange } from '../services/heatmap-aggregator.js';
 
 const router = Router();
 
@@ -15,6 +15,45 @@ router.get('/', async (_req, res) => {
     res.json(state);
   } catch {
     res.status(500).json({ error: 'Failed to load heatmap' });
+  }
+});
+
+/**
+ * GET /api/heatmap/timeline/range
+ * Returns metadata about available timeline snapshots (earliest, latest, count).
+ * PUBLIC: No auth required.
+ */
+router.get('/timeline/range', async (_req, res) => {
+  try {
+    const range = await getTimelineRange();
+    res.json(range);
+  } catch (err) {
+    console.error('[Heatmap] Timeline range error:', err);
+    res.status(500).json({ error: 'Failed to get timeline range' });
+  }
+});
+
+/**
+ * GET /api/heatmap/timeline/:timestamp
+ * Returns the closest timeline snapshot to the given epoch-ms timestamp.
+ * PUBLIC: No auth required.
+ */
+router.get('/timeline/:timestamp', async (req, res) => {
+  try {
+    const ts = parseInt(req.params.timestamp);
+    if (isNaN(ts)) {
+      res.status(400).json({ error: 'Invalid timestamp' });
+      return;
+    }
+    const snapshot = await getTimelineSnapshot(ts);
+    if (!snapshot) {
+      res.status(404).json({ error: 'No snapshot found' });
+      return;
+    }
+    res.json(snapshot);
+  } catch (err) {
+    console.error('[Heatmap] Timeline snapshot error:', err);
+    res.status(500).json({ error: 'Failed to get timeline snapshot' });
   }
 });
 

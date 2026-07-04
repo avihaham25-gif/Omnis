@@ -167,10 +167,11 @@ export function AppLayout() {
 
         {/* ─── Main Content ─── */}
         <main
-          className="flex-1 ml-[320px] min-h-[calc(100vh-3.5rem)] px-6 py-6"
+          className="flex-1 min-h-[calc(100vh-3.5rem)] py-5 px-5"
+          style={{ marginLeft: '340px', maxWidth: 'calc(100vw - 360px)' }}
           aria-label="תוכן ראשי"
         >
-          <div className="w-full max-w-[1500px] mx-auto">
+          <div className="w-full">
             <Outlet />
           </div>
         </main>

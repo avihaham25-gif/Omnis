@@ -180,3 +180,42 @@ export interface SuggestedPrompt {
   confidence: number; // 0-1
   reasoning: string;
 }
+
+// === Heatmap Tile-Based Layout ===
+
+/** Tile representation for the evolved heatmap (replaces bubble layout) */
+export interface SubTopicTile {
+  id: string;
+  name: string;
+  consensusLevel: number;          // 0-1 (saturation mapping)
+  activeUsers: number;
+  openRooms: number;
+  isPulsing: boolean;
+  opinionChangeCount: number;      // direction changes in last 6h
+  dynamicSubtitle: 'hot_update' | 'new_consensus' | null;
+  lastUpdated: string;             // ISO timestamp
+}
+
+export interface SuperTopicSection {
+  id: string;
+  name: string;
+  subTopics: SubTopicTile[];
+}
+
+export interface HeatmapTileState {
+  superTopics: SuperTopicSection[];
+}
+
+/** Timeline snapshot stored in DB */
+export interface TimeSnapshot {
+  id: string;
+  timestamp: string;               // ISO timestamp
+  data: HeatmapTileState;          // full state at that point
+}
+
+/** Timeline metadata (available range) */
+export interface TimelineRange {
+  earliest: string;                // ISO timestamp
+  latest: string;                  // ISO timestamp
+  snapshotCount: number;
+}

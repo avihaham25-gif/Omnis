@@ -34,10 +34,10 @@ const TOPIC_KEYWORDS: Record<string, string[]> = {
 };
 
 const TIME_FILTERS = [
-  { label: 'שעה', ms: 60 * 60 * 1000 },
-  { label: 'יום', ms: 24 * 60 * 60 * 1000 },
-  { label: 'שבוע', ms: 7 * 24 * 60 * 60 * 1000 },
-  { label: 'חודש', ms: 30 * 24 * 60 * 60 * 1000 },
+  { label: 'שעה אחרונה', ms: 60 * 60 * 1000 },
+  { label: 'יום אחרון', ms: 24 * 60 * 60 * 1000 },
+  { label: 'שבוע אחרון', ms: 7 * 24 * 60 * 60 * 1000 },
+  { label: 'חודש אחרון', ms: 30 * 24 * 60 * 60 * 1000 },
 ];
 
 // ─── Helpers (module-level) ───
@@ -87,29 +87,61 @@ function extractProfileImage(item: TweetItem): string {
   return url;
 }
 
-function extractDateFormatted(item: TweetItem): string {
-  const raw = str(item, 'tweet.createdAt', 'tweet.created_at', 'tweet.date', 'createdAt', 'created_at', 'date', 'timestamp', 'publishedAt');
-  if (!raw) return '';
-  try { return new Date(raw).toLocaleString('he-IL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); }
-  catch { return ''; }
+/**
+ * Cleans date strings that contain middle-dot separators (·, •, ∙, ‧)
+ * which prevent Date parsing. Example: "Jul 3, 2026 · 10:34 PM UTC" → "Jul 3, 2026 10:34 PM UTC"
+ */
+function cleanDateString(raw: string): string {
+  return raw.replace(/[·•∙‧]/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
 function extractDateMs(item: TweetItem): number {
-  const raw = str(item, 'tweet.createdAt', 'tweet.created_at', 'tweet.date', 'createdAt', 'created_at', 'date', 'timestamp', 'publishedAt');
-  if (!raw) return 0;
-  try { return new Date(raw).getTime(); } catch { return 0; }
+  const raw = str(item, 'tweet.createdAt', 'tweet.created_at', 'tweet.date', 'tweet.timestamp',
+    'createdAt', 'created_at', 'date', 'timestamp', 'publishedAt');
+  if (!raw) {
+    // Try numeric field directly
+    const numTs = num(item, 'tweet.timestamp', 'tweet.date', 'timestamp', 'date', 'tweet.timestamp_ms');
+    if (numTs > 0) return numTs > 1e12 ? numTs : numTs * 1000;
+    return 0;
+  }
+  // Numeric string (Unix epoch)
+  if (/^\d+$/.test(raw)) {
+    const n = parseInt(raw, 10);
+    const ms = raw.length >= 13 ? n : n * 1000;
+    const d = new Date(ms);
+    if (!isNaN(d.getTime())) return d.getTime();
+    return 0;
+  }
+  // String date — clean middle-dot before parsing
+  const cleaned = cleanDateString(raw);
+  const d = new Date(cleaned);
+  return isNaN(d.getTime()) ? 0 : d.getTime();
+}
+
+function extractDateFormatted(item: TweetItem): string {
+  const ms = extractDateMs(item);
+  if (!ms) return '';
+  try {
+    return new Date(ms).toLocaleString('he-IL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  } catch { return ''; }
 }
 
 function extractLikes(item: TweetItem): number {
-  return num(item, 'tweet.stats.likes', 'stats.likes', 'public_metrics.like_count', 'likeCount', 'favorite_count', 'likes', 'favouriteCount');
+  return num(item, 'tweet.stats.likes', 'tweet.likeCount', 'tweet.favorite_count',
+    'stats.likes', 'public_metrics.like_count', 'likeCount', 'favorite_count', 'likes', 'favouriteCount',
+    'tweet.public_metrics.like_count');
 }
 
 function extractRetweets(item: TweetItem): number {
-  return num(item, 'tweet.stats.retweets', 'stats.retweets', 'public_metrics.retweet_count', 'retweetCount', 'retweet_count', 'retweets');
+  return num(item, 'tweet.stats.retweets', 'tweet.retweetCount', 'tweet.retweet_count',
+    'stats.retweets', 'public_metrics.retweet_count', 'retweetCount', 'retweet_count', 'retweets',
+    'tweet.public_metrics.retweet_count');
 }
 
 function extractReplies(item: TweetItem): number {
-  return num(item, 'tweet.stats.replies', 'stats.replies', 'public_metrics.reply_count', 'replyCount', 'reply_count', 'replies');
+  return num(item, 'tweet.stats.replies', 'tweet.replyCount', 'tweet.reply_count',
+    'stats.replies', 'public_metrics.reply_count', 'replyCount', 'reply_count', 'replies',
+    'tweet.public_metrics.reply_count');
 }
 
 function popularityScore(item: TweetItem): number {
@@ -147,6 +179,14 @@ export function TrendsSection() {
       const res = await fetch(`${API_URL}/api/trends`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json() as TweetItem[];
+      // TEMP DEBUG — JSON.stringify for full readable output. Remove after investigation.
+      console.log('[Trends DEBUG] All items stats/dates:', JSON.stringify(data.slice(0, 10).map(item => ({
+        author: (item as Record<string, unknown>)?.author && ((item as Record<string, unknown>).author as Record<string, unknown>)?.fullname,
+        date: (item as Record<string, unknown>)?.date,
+        date_short: (item as Record<string, unknown>)?.date_short,
+        stats: (item as Record<string, unknown>)?.stats,
+        type: (item as Record<string, unknown>)?.type,
+      })), null, 2));
       setTweets(data.slice(0, 30));
       setError(null);
     } catch (err) {
@@ -295,6 +335,13 @@ function TweetCard({ item, onClick }: { item: TweetItem; onClick: () => void }) 
 // ─── Focus Overlay ───
 
 function FocusOverlay({ item, onClose }: { item: TweetItem; onClose: () => void }) {
+  // Close on Escape key
+  useEffect(() => {
+    const handleKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    document.addEventListener('keydown', handleKey);
+    return () => document.removeEventListener('keydown', handleKey);
+  }, [onClose]);
+
   const text = extractText(item);
   const userName = extractUserName(item);
   const profileImg = extractProfileImage(item);

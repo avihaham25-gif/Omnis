@@ -2,6 +2,7 @@ import { pool } from '../db/index.js';
 import { redis } from '../redis/index.js';
 import { REDIS_KEYS } from '../redis/index.js';
 import type { HeatmapState, SuperTopicNode, SubTopicBubble, SummaryReport, SubTopicHoverInfo } from '@omnis/shared';
+import type { HeatmapTileState, TimeSnapshot, TimelineRange, SubTopicTile, SuperTopicSection } from '@omnis/shared';
 
 // Significance threshold for consensus break detection
 const PULSE_THRESHOLD = 0.15; // 15% change triggers a pulse
@@ -338,6 +339,161 @@ export async function findMaxDisagreementRoom(subTopicId: string): Promise<strin
   }
 
   return result.rows[0].id as string;
+}
+
+/**
+ * Returns the closest timeline snapshot to the given epoch-ms timestamp.
+ *
+ * Uses ABS(EXTRACT(EPOCH FROM ...)) to find the nearest snapshot in time.
+ * Returns null if no snapshots exist in the database.
+ *
+ * @param timestamp - Epoch milliseconds to search near
+ */
+export async function getTimelineSnapshot(timestamp: number): Promise<TimeSnapshot | null> {
+  const result = await pool.query(
+    `SELECT id, snapshot_time, data
+     FROM heatmap_snapshots
+     ORDER BY ABS(EXTRACT(EPOCH FROM (snapshot_time - to_timestamp($1/1000.0))))
+     LIMIT 1`,
+    [timestamp]
+  );
+
+  if (result.rows.length === 0) {
+    return null;
+  }
+
+  const row = result.rows[0];
+  return {
+    id: row.id as string,
+    timestamp: (row.snapshot_time as Date).toISOString(),
+    data: row.data as HeatmapTileState,
+  };
+}
+
+/**
+ * Captures the current heatmap tile state and persists it as a timeline snapshot.
+ *
+ * Gathers live tile data from Redis (with PostgreSQL fallback) for all sub-topics,
+ * serializes to JSON, and inserts into `heatmap_snapshots`.
+ */
+export async function saveTimelineSnapshot(): Promise<void> {
+  // Query all super_topics and their sub_topics (same pattern as getHeatmapState)
+  const result = await pool.query(
+    `SELECT
+       st.id as super_topic_id, st.name as super_topic_name,
+       sub.id as sub_topic_id, sub.name as sub_topic_name,
+       sub.consensus_level, sub.active_users, sub.open_rooms, sub.is_pulsing,
+       sub.opinion_change_count, sub.last_opinion_change
+     FROM super_topics st
+     LEFT JOIN sub_topics sub ON sub.super_topic_id = st.id
+     ORDER BY st.name, sub.name`
+  );
+
+  const superTopicMap = new Map<string, SuperTopicSection>();
+
+  for (const row of result.rows) {
+    const superTopicId = row.super_topic_id as string;
+    const superTopicName = row.super_topic_name as string;
+
+    if (!superTopicMap.has(superTopicId)) {
+      superTopicMap.set(superTopicId, {
+        id: superTopicId,
+        name: superTopicName,
+        subTopics: [],
+      });
+    }
+
+    if (!row.sub_topic_id) continue;
+
+    const subTopicId = row.sub_topic_id as string;
+
+    // Start with PostgreSQL values
+    let activeUsers = parseInt(row.active_users as string) || 0;
+    let openRooms = parseInt(row.open_rooms as string) || 0;
+    let consensusLevel = parseFloat(row.consensus_level as string) || 0.5;
+    let isPulsing = (row.is_pulsing as boolean) || false;
+    const opinionChangeCount = parseInt(row.opinion_change_count as string) || 0;
+    const lastOpinionChange = row.last_opinion_change as Date | null;
+
+    // Check Redis for more current live data
+    const heatmapKey = REDIS_KEYS.heatmap(subTopicId);
+    const [redisActiveUsers, redisOpenRooms, redisConsensus, redisPulsing] = await Promise.all([
+      redis.hget(heatmapKey, 'activeUsers'),
+      redis.hget(heatmapKey, 'openRooms'),
+      redis.hget(heatmapKey, 'consensus'),
+      redis.hget(heatmapKey, 'isPulsing'),
+    ]);
+
+    if (redisActiveUsers !== null) activeUsers = parseInt(redisActiveUsers);
+    if (redisOpenRooms !== null) openRooms = parseInt(redisOpenRooms);
+    if (redisConsensus !== null) consensusLevel = parseFloat(redisConsensus);
+    if (redisPulsing !== null) isPulsing = redisPulsing === 'true';
+
+    // Determine dynamic subtitle
+    let dynamicSubtitle: 'hot_update' | 'new_consensus' | null = null;
+    const now = Date.now();
+    const sixHoursMs = 6 * 60 * 60 * 1000;
+
+    if (opinionChangeCount > 3) {
+      dynamicSubtitle = 'hot_update';
+    } else if (
+      consensusLevel > 0.7 &&
+      (!lastOpinionChange || now - new Date(lastOpinionChange).getTime() > sixHoursMs)
+    ) {
+      dynamicSubtitle = 'new_consensus';
+    }
+
+    const tile: SubTopicTile = {
+      id: subTopicId,
+      name: row.sub_topic_name as string,
+      consensusLevel: Math.min(Math.max(consensusLevel, 0), 1),
+      activeUsers,
+      openRooms,
+      isPulsing,
+      opinionChangeCount,
+      dynamicSubtitle,
+      lastUpdated: new Date().toISOString(),
+    };
+
+    superTopicMap.get(superTopicId)!.subTopics.push(tile);
+  }
+
+  const tileState: HeatmapTileState = {
+    superTopics: Array.from(superTopicMap.values()),
+  };
+
+  await pool.query(
+    `INSERT INTO heatmap_snapshots (snapshot_time, data) VALUES (NOW(), $1)`,
+    [JSON.stringify(tileState)]
+  );
+}
+
+/**
+ * Returns metadata about available timeline snapshots — earliest, latest, and total count.
+ *
+ * If no snapshots exist, returns a range with empty strings and count of 0.
+ */
+export async function getTimelineRange(): Promise<TimelineRange> {
+  const result = await pool.query(
+    `SELECT MIN(snapshot_time) as earliest, MAX(snapshot_time) as latest, COUNT(*) as count FROM heatmap_snapshots`
+  );
+
+  const row = result.rows[0];
+  const count = parseInt(row.count as string) || 0;
+
+  if (count === 0) {
+    return {
+      earliest: '',
+      latest: '',
+      snapshotCount: 0,
+    };
+  }
+
+  return {
+    earliest: (row.earliest as Date).toISOString(),
+    latest: (row.latest as Date).toISOString(),
+    snapshotCount: count,
+  };
 }
 
 export { PULSE_THRESHOLD, PULSE_DURATION_SECONDS };
