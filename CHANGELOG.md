@@ -1,5 +1,43 @@
 # Changelog
 
+## [1.3.0] - In Progress
+
+**Base:** `release/v1.2.0`  
+**Branch:** `feature/room-discovery`
+
+### Overview
+
+Version 1.3.0 introduces **Room Discovery** — a dedicated UI for finding, filtering, and joining active discussion rooms. Today, the `/rooms` page is a placeholder and users must rely on the heatmap or sidebar to discover live debates. This release closes that gap with a first-class discovery experience wired to real backend room state.
+
+### Roadmap — Room Discovery UI
+
+#### Phase 1: Active Rooms Listing *(In Progress)*
+- Replace the placeholder `/rooms` page with a live list of open chat rooms
+- Consume `GET /api/rooms/active` and surface room metadata (sub-topic, participant count, activity signals)
+- Card-based layout consistent with the Omnis dark-mode design system (RTL / Hebrew)
+- One-click navigation to `/rooms/:id` to join a discussion
+
+#### Phase 2: Search & Filtering
+- Filter rooms by super-topic and sub-topic
+- Text search across topic names
+- Sort by recency, participant count, and consensus level
+
+#### Phase 3: Heatmap Integration
+- Cross-link discovery cards with heatmap tiles (topic context without leaving the flow)
+- Highlight rooms that correspond to "hot" heatmap cells
+- Deep-link from heatmap tooltip → Room Discovery pre-filtered view
+
+#### Phase 4: Empty & Loading States
+- Skeleton loaders and graceful empty states when no rooms are active
+- Clear call-to-action to create a new room via the existing Create Room flow
+
+### Planned (not yet started)
+- Room preview panel (recent message count, consensus snapshot) without entering the room
+- Favorites / pinned topics integration with heatmap favorites store
+- Real-time list updates via Socket.IO when rooms open or close
+
+---
+
 ## [1.2.0] - 2026-07-04
 
 ### Added
