@@ -56,7 +56,7 @@ vi.mock('../src/services/reputation-engine.js', () => ({
   getSubTopicReputation: mockGetSubTopicReputation,
 }));
 
-import { generateReport, generateConclusions, estimateConsensus, buildParticipantInfo, calculateRoomDuration, intensityToStars, buildParticipantRatings, validateReportForHeatmap, triggerHeatmapUpdate } from '../src/services/summary-generator.js';
+import { generateReport, generateConclusions, estimateConsensus, buildParticipantInfo, calculateRoomDuration, intensityToStars, buildParticipantRatings, validateReportForHeatmap, triggerHeatmapUpdate, computeDiscussionRating, computeAuthorityRating } from '../src/services/summary-generator.js';
 
 function mockOpenAIResponse(content: string) {
   return {
@@ -502,6 +502,10 @@ describe('validateReportForHeatmap', () => {
     systemPromptLink: '/api/rooms/r-1/prompt',
     consensusLevel: 65,
     createdAt: new Date(),
+    authorityRating: 5,
+    discussionRating: 5,
+    sourceLinks: [],
+    assumptionsDocumentLink: null,
   };
 
   it('should return valid for a correct report', () => {
@@ -548,6 +552,10 @@ describe('triggerHeatmapUpdate', () => {
     systemPromptLink: '/api/rooms/r-1/prompt',
     consensusLevel: 65,
     createdAt: new Date(),
+    authorityRating: 5,
+    discussionRating: 5,
+    sourceLinks: [],
+    assumptionsDocumentLink: null,
   };
 
   beforeEach(() => {
@@ -597,5 +605,166 @@ describe('triggerHeatmapUpdate', () => {
   it('should not throw on DB error (graceful failure)', async () => {
     mockQuery.mockRejectedValue(new Error('DB error'));
     await expect(triggerHeatmapUpdate(validReport)).resolves.not.toThrow();
+  });
+});
+
+
+describe('computeDiscussionRating', () => {
+  it('should return 1 for empty messages with 0 consensus', () => {
+    const result = computeDiscussionRating([], 0);
+    // diversity = 0/5 = 0, depth = 0/100 = 0, consensus = 0/100 = 0
+    // score = round((0*0.3 + 0*0.4 + 0*0.3) * 9 + 1) = round(1) = 1
+    expect(result).toBe(1);
+  });
+
+  it('should return 10 for max diversity, depth, and consensus', () => {
+    // 5+ unique senders, avg length >= 100, consensus = 100
+    const messages: ProcessedMessage[] = [
+      { content: 'a'.repeat(100), senderAlias: 1, processingType: 'transformed', timestamp: new Date() },
+      { content: 'b'.repeat(100), senderAlias: 2, processingType: 'transformed', timestamp: new Date() },
+      { content: 'c'.repeat(100), senderAlias: 3, processingType: 'transformed', timestamp: new Date() },
+      { content: 'd'.repeat(100), senderAlias: 4, processingType: 'transformed', timestamp: new Date() },
+      { content: 'e'.repeat(100), senderAlias: 5, processingType: 'transformed', timestamp: new Date() },
+    ];
+    const result = computeDiscussionRating(messages, 100);
+    // diversity = min(5/5, 1) = 1, depth = min(100/100, 1) = 1, consensus = 100/100 = 1
+    // score = round((1*0.3 + 1*0.4 + 1*0.3) * 9 + 1) = round(10) = 10
+    expect(result).toBe(10);
+  });
+
+  it('should handle partial diversity (3 senders)', () => {
+    const messages: ProcessedMessage[] = [
+      { content: 'a'.repeat(100), senderAlias: 1, processingType: 'transformed', timestamp: new Date() },
+      { content: 'b'.repeat(100), senderAlias: 2, processingType: 'transformed', timestamp: new Date() },
+      { content: 'c'.repeat(100), senderAlias: 3, processingType: 'transformed', timestamp: new Date() },
+    ];
+    const result = computeDiscussionRating(messages, 100);
+    // diversity = min(3/5, 1) = 0.6, depth = 1, consensus = 1
+    // score = round((0.6*0.3 + 1*0.4 + 1*0.3) * 9 + 1) = round((0.18 + 0.4 + 0.3) * 9 + 1) = round(0.88 * 9 + 1) = round(8.92) = 9
+    expect(result).toBe(9);
+  });
+
+  it('should handle partial depth (avg length 50)', () => {
+    const messages: ProcessedMessage[] = [
+      { content: 'a'.repeat(50), senderAlias: 1, processingType: 'transformed', timestamp: new Date() },
+      { content: 'b'.repeat(50), senderAlias: 2, processingType: 'transformed', timestamp: new Date() },
+      { content: 'c'.repeat(50), senderAlias: 3, processingType: 'transformed', timestamp: new Date() },
+      { content: 'd'.repeat(50), senderAlias: 4, processingType: 'transformed', timestamp: new Date() },
+      { content: 'e'.repeat(50), senderAlias: 5, processingType: 'transformed', timestamp: new Date() },
+    ];
+    const result = computeDiscussionRating(messages, 100);
+    // diversity = 1, depth = min(50/100, 1) = 0.5, consensus = 1
+    // score = round((1*0.3 + 0.5*0.4 + 1*0.3) * 9 + 1) = round((0.3 + 0.2 + 0.3) * 9 + 1) = round(0.8*9 + 1) = round(8.2) = 8
+    expect(result).toBe(8);
+  });
+
+  it('should always return an integer between 1 and 10', () => {
+    const messages: ProcessedMessage[] = [
+      { content: 'short', senderAlias: 1, processingType: 'transformed', timestamp: new Date() },
+    ];
+    const result = computeDiscussionRating(messages, 50);
+    expect(Number.isInteger(result)).toBe(true);
+    expect(result).toBeGreaterThanOrEqual(1);
+    expect(result).toBeLessThanOrEqual(10);
+  });
+
+  it('should cap diversity at 1 when more than 5 unique senders', () => {
+    const messages: ProcessedMessage[] = [
+      { content: 'a'.repeat(100), senderAlias: 1, processingType: 'transformed', timestamp: new Date() },
+      { content: 'b'.repeat(100), senderAlias: 2, processingType: 'transformed', timestamp: new Date() },
+      { content: 'c'.repeat(100), senderAlias: 3, processingType: 'transformed', timestamp: new Date() },
+      { content: 'd'.repeat(100), senderAlias: 4, processingType: 'transformed', timestamp: new Date() },
+      { content: 'e'.repeat(100), senderAlias: 5, processingType: 'transformed', timestamp: new Date() },
+      { content: 'f'.repeat(100), senderAlias: 6, processingType: 'transformed', timestamp: new Date() },
+      { content: 'g'.repeat(100), senderAlias: 7, processingType: 'transformed', timestamp: new Date() },
+    ];
+    const result = computeDiscussionRating(messages, 100);
+    // diversity is capped at 1, depth = 1, consensus = 1 → score = 10
+    expect(result).toBe(10);
+  });
+
+  it('should cap depth at 1 when avg message length exceeds 100', () => {
+    const messages: ProcessedMessage[] = [
+      { content: 'a'.repeat(200), senderAlias: 1, processingType: 'transformed', timestamp: new Date() },
+      { content: 'b'.repeat(200), senderAlias: 2, processingType: 'transformed', timestamp: new Date() },
+      { content: 'c'.repeat(200), senderAlias: 3, processingType: 'transformed', timestamp: new Date() },
+      { content: 'd'.repeat(200), senderAlias: 4, processingType: 'transformed', timestamp: new Date() },
+      { content: 'e'.repeat(200), senderAlias: 5, processingType: 'transformed', timestamp: new Date() },
+    ];
+    const result = computeDiscussionRating(messages, 100);
+    // diversity = 1, depth capped at 1, consensus = 1 → 10
+    expect(result).toBe(10);
+  });
+});
+
+describe('computeAuthorityRating', () => {
+  it('should return 1 for empty participant array', () => {
+    expect(computeAuthorityRating([])).toBe(1);
+  });
+
+  it('should return 10 for all participants with 5 stars', () => {
+    const ratings = [
+      { alias: 1 as any, subTopicStars: 5 },
+      { alias: 2 as any, subTopicStars: 5 },
+      { alias: 3 as any, subTopicStars: 5 },
+    ];
+    // average = 5, * 2 = 10
+    expect(computeAuthorityRating(ratings)).toBe(10);
+  });
+
+  it('should return 1 for all participants with 0 stars (clamped)', () => {
+    const ratings = [
+      { alias: 1 as any, subTopicStars: 0 },
+      { alias: 2 as any, subTopicStars: 0 },
+    ];
+    // average = 0, * 2 = 0, clamped to 1
+    expect(computeAuthorityRating(ratings)).toBe(1);
+  });
+
+  it('should compute correctly for mixed ratings', () => {
+    const ratings = [
+      { alias: 1 as any, subTopicStars: 4 },
+      { alias: 2 as any, subTopicStars: 2 },
+      { alias: 3 as any, subTopicStars: 3 },
+    ];
+    // average = (4+2+3)/3 = 3, * 2 = 6
+    expect(computeAuthorityRating(ratings)).toBe(6);
+  });
+
+  it('should round to nearest integer', () => {
+    const ratings = [
+      { alias: 1 as any, subTopicStars: 3 },
+      { alias: 2 as any, subTopicStars: 4 },
+    ];
+    // average = 3.5, * 2 = 7
+    expect(computeAuthorityRating(ratings)).toBe(7);
+  });
+
+  it('should round 0.5 up', () => {
+    const ratings = [
+      { alias: 1 as any, subTopicStars: 1 },
+      { alias: 2 as any, subTopicStars: 2 },
+      { alias: 3 as any, subTopicStars: 1 },
+      { alias: 4 as any, subTopicStars: 2 },
+    ];
+    // average = 6/4 = 1.5, * 2 = 3
+    expect(computeAuthorityRating(ratings)).toBe(3);
+  });
+
+  it('should handle single participant', () => {
+    const ratings = [{ alias: 1 as any, subTopicStars: 4 }];
+    // average = 4, * 2 = 8
+    expect(computeAuthorityRating(ratings)).toBe(8);
+  });
+
+  it('should always return an integer between 1 and 10', () => {
+    // Test a range of star values
+    for (let stars = 0; stars <= 5; stars++) {
+      const ratings = [{ alias: 1 as any, subTopicStars: stars }];
+      const result = computeAuthorityRating(ratings);
+      expect(Number.isInteger(result)).toBe(true);
+      expect(result).toBeGreaterThanOrEqual(1);
+      expect(result).toBeLessThanOrEqual(10);
+    }
   });
 });

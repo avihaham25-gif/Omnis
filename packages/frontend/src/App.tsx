@@ -1,6 +1,8 @@
 import { BrowserRouter, Routes, Route, useParams } from 'react-router-dom';
 import { AppLayout } from './layouts/AppLayout';
 import { KnowledgePage } from './pages/KnowledgePage';
+import { ReportDetailPage } from './pages/ReportDetailPage';
+import { RoomsPage } from './pages/RoomsPage';
 import { HeatmapPage } from './components/Heatmap/HeatmapPage';
 import { TrendsSection } from './components/Dashboard/TrendsSection';
 import { ChatRoom } from './components/ChatRoom/ChatRoom';
@@ -64,20 +66,6 @@ function DashboardPage() {
 }
 
 /**
- * Rooms list page.
- */
-function RoomsPage() {
-  return (
-    <div className="space-y-4">
-      <h1 className="text-xl font-semibold text-accent-bright">חדרי דיון</h1>
-      <p className="text-accent-dim text-sm">
-        בחר נושא ממפת החום כדי להצטרף לדיון פעיל, או צור חדר חדש.
-      </p>
-    </div>
-  );
-}
-
-/**
  * Chat room page — full page view.
  */
 function ChatRoomPage() {
@@ -99,6 +87,7 @@ function AppRoot() {
         <Route path="/rooms" element={<RoomsPage />} />
         <Route path="/rooms/:id" element={<ChatRoomPage />} />
         <Route path="/reports" element={<KnowledgePage />} />
+        <Route path="/reports/:id" element={<ReportDetailPage />} />
       </Route>
     </Routes>
   );

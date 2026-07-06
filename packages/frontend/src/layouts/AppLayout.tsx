@@ -25,6 +25,11 @@ export function AppLayout() {
     setIsCreating(true);
 
     try {
+      // Validate that both topic and sub-topic are selected
+      if (!topic || !subTopic.trim()) {
+        throw new Error('יש לבחור נושא ותת-נושא לפני יצירת חדר');
+      }
+
       let token = sessionStorage.getItem('session_token');
       if (!token) {
         const session = await api.createSession();
@@ -32,7 +37,8 @@ export function AppLayout() {
         sessionStorage.setItem('session_token', token);
       }
 
-      const subTopicId = 'b1000000-0000-0000-0000-000000000001';
+      // Resolve the user's selected topic + sub-topic into a real sub_topic_id
+      const { subTopicId } = await api.resolveTopic(topic, subTopic.trim());
       const room = await api.createRoom(subTopicId, prompt) as { id: string };
       setShowCreateRoom(false);
       setIsCreating(false);
@@ -67,7 +73,7 @@ export function AppLayout() {
             <HeaderNavLink to="/" end label="דשבורד" />
             <HeaderNavLink to="/heatmap" label="מפת חום" />
             <HeaderNavLink to="/rooms" label="חדרי דיון" />
-            <HeaderNavLink to="/reports" label="מאגר ידע" />
+            <HeaderNavLink to="/reports" label="מאגר הידע" />
           </nav>
 
           {/* Right: Brand */}
@@ -192,7 +198,6 @@ export function AppLayout() {
               </div>
             )}
             <CreateRoom
-              subTopicId="b1000000-0000-0000-0000-000000000001"
               onSubmit={handleCreateRoom}
               onCancel={() => { setShowCreateRoom(false); setCreateError(null); }}
             />

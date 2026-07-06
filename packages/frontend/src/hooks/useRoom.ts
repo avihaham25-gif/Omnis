@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useSessionStore } from '../stores/session-store';
 import { useRoomStore } from '../stores/room-store';
+import { useSidebarStore } from '../stores/sidebar-store';
 import { getSocket } from '../services/socket-manager';
 import { api } from '../services/api';
 import type { NumericAlias, SystemPrompt } from '@omnis/shared';
@@ -15,13 +16,24 @@ import type { NumericAlias, SystemPrompt } from '@omnis/shared';
  */
 export function useRoom(roomId: string) {
   const { setCurrentRoom } = useSessionStore();
-  const { setMyAlias, setSystemPrompt, setParticipants, setRoomStatus, resetRoom } = useRoomStore();
+  const { setMyAlias, setSystemPrompt, setParticipants, setRoomStatus, setBaselineAssumptionsId, resetRoom } =
+    useRoomStore();
 
   useEffect(() => {
     if (!roomId) return;
 
     // Set currentRoomId immediately so ChatRoom renders the UI
     setCurrentRoom(roomId);
+
+    // Carry over sidebar history when opening the full-page view
+    const sidebarMessages = useSidebarStore.getState().chatMessages[roomId];
+    if (sidebarMessages?.length) {
+      useRoomStore.getState().setMessages(sidebarMessages);
+    }
+    const sidebarAlias = useSidebarStore.getState().chatAliases[roomId];
+    if (sidebarAlias != null) {
+      useRoomStore.getState().setMyAlias(sidebarAlias);
+    }
 
     // 1. Fetch room state from REST API (system prompt, participants, status)
     api.getRoomState(roomId)
@@ -30,10 +42,14 @@ export function useRoom(roomId: string) {
           systemPrompt?: SystemPrompt;
           participants?: NumericAlias[];
           status?: string;
+          baselineAssumptionsId?: string | null;
         };
         if (roomState.systemPrompt) setSystemPrompt(roomState.systemPrompt);
         if (roomState.participants) setParticipants(roomState.participants);
         if (roomState.status) setRoomStatus(roomState.status as 'active' | 'voting' | 'closing');
+        if (roomState.baselineAssumptionsId) {
+          setBaselineAssumptionsId(roomState.baselineAssumptionsId);
+        }
       })
       .catch(() => {
         // Room state not available — that's ok, WebSocket will populate
@@ -70,6 +86,9 @@ export function useRoom(roomId: string) {
           console.log('[useRoom] join-room response:', result);
           if (result.success && result.alias != null) {
             setMyAlias(result.alias);
+            if (useSidebarStore.getState().chats.some((c) => c.roomId === roomId)) {
+              useSidebarStore.getState().setAlias(roomId, result.alias);
+            }
           }
         }
       );

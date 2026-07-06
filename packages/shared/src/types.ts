@@ -20,11 +20,38 @@ export interface Room {
   maxParticipants: 5;
   createdAt: Date;
   founders: SessionToken[];
+  /** Filename reference to /data/assumptions/{roomId}.json */
+  baselineAssumptionsId: string;
 }
 
 export interface RoomState {
   room: Room;
   status: 'active' | 'voting' | 'closing';
+}
+
+/** Public room summary for the Room Discovery page */
+export interface DiscoverableRoom {
+  id: string;
+  subTopicId: string;
+  subTopicName: string;
+  superTopicId: string;
+  superTopicName: string;
+  participantCount: number;
+  maxParticipants: 5;
+  status: 'active' | 'voting' | 'closing';
+  createdAt: string;
+  promptPreview: string;
+}
+
+export interface RoomDiscoveryGroup {
+  superTopicId: string;
+  superTopicName: string;
+  rooms: DiscoverableRoom[];
+}
+
+export interface RoomDiscoveryResponse {
+  groups: RoomDiscoveryGroup[];
+  totalRooms: number;
 }
 
 export type JoinResult =
@@ -144,6 +171,12 @@ export interface SummaryReport {
   systemPromptLink: string;
   consensusLevel: number; // 0-100
   createdAt: Date;
+
+  // Knowledge Base Upgrade — new fields
+  authorityRating: number;              // 1-10
+  discussionRating: number;             // 1-10
+  sourceLinks: string[];                // validated URLs
+  assumptionsDocumentLink: string | null;
 }
 
 // === Heatmap ===

@@ -1,3 +1,5 @@
+import type { RoomDiscoveryResponse } from '@omnis/shared';
+
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:3000';
 
 /**
@@ -43,12 +45,18 @@ export const api = {
   createSession: () => apiFetch<{ token: string }>('/api/session', { method: 'POST' }),
 
   // 23.2 — Chat rooms
+  resolveTopic: (superTopicName: string, subTopicName: string) =>
+    apiFetch<{ subTopicId: string; superTopicId: string }>('/api/rooms/resolve-topic', {
+      method: 'POST',
+      body: JSON.stringify({ superTopicName, subTopicName }),
+    }),
   createRoom: (subTopicId: string, systemPrompt: unknown) =>
     apiFetch('/api/rooms', {
       method: 'POST',
       body: JSON.stringify({ subTopicId, systemPrompt }),
     }),
   getActiveRooms: () => apiFetch<{ rooms: string[] }>('/api/rooms/active'),
+  discoverRooms: () => apiFetch<RoomDiscoveryResponse>('/api/rooms/discover'),
   getRoomState: (roomId: string) => apiFetch(`/api/rooms/${roomId}`),
 
   // 23.5 — Heatmap

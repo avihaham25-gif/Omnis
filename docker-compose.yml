@@ -45,6 +45,9 @@ services:
       PORT: "3000"
       CORS_ORIGIN: http://localhost:5173
       NODE_ENV: production
+      ASSUMPTIONS_DIR: /app/packages/backend/data/assumptions
+    volumes:
+      - ./packages/backend/data/assumptions:/app/packages/backend/data/assumptions
     depends_on:
       postgres:
         condition: service_healthy

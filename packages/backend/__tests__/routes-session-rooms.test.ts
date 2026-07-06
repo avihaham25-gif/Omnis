@@ -14,6 +14,7 @@ vi.mock('../src/services/session-manager.js', () => ({
 // Mock chat room manager
 vi.mock('../src/services/chat-room-manager.js', () => ({
   createRoom: vi.fn(),
+  discoverRooms: vi.fn(),
   getActiveRooms: vi.fn(),
   getRoomState: vi.fn(),
 }));
@@ -34,13 +35,16 @@ vi.mock('../src/db/index.js', () => ({
 }));
 
 import { createSession, validateSession } from '../src/services/session-manager.js';
-import { createRoom, getActiveRooms, getRoomState } from '../src/services/chat-room-manager.js';
+import { createRoom, discoverRooms, getActiveRooms, getRoomState } from '../src/services/chat-room-manager.js';
+import { pool } from '../src/db/index.js';
 
 const mockedCreateSession = vi.mocked(createSession);
 const mockedValidateSession = vi.mocked(validateSession);
 const mockedCreateRoom = vi.mocked(createRoom);
+const mockedDiscoverRooms = vi.mocked(discoverRooms);
 const mockedGetActiveRooms = vi.mocked(getActiveRooms);
 const mockedGetRoomState = vi.mocked(getRoomState);
+const mockedPoolQuery = vi.mocked(pool.query);
 
 /**
  * Build a minimal Express app with the session and rooms routes
@@ -104,6 +108,8 @@ describe('POST /api/rooms (authenticated)', () => {
 
   it('should return 201 with room data', async () => {
     mockedValidateSession.mockResolvedValue(true);
+    // Mock the sub_topic validation query
+    mockedPoolQuery.mockResolvedValue({ rows: [{ id: 'topic-1' }], rowCount: 1 } as never);
     const mockRoom = {
       id: 'room-1',
       subTopicId: 'topic-1',
@@ -155,6 +161,8 @@ describe('POST /api/rooms (authenticated)', () => {
 
   it('should return 400 for invalid prompt', async () => {
     mockedValidateSession.mockResolvedValue(true);
+    // Mock the sub_topic validation query
+    mockedPoolQuery.mockResolvedValue({ rows: [{ id: 'topic-1' }], rowCount: 1 } as never);
     mockedCreateRoom.mockRejectedValue(new Error('Prompt must have 1-5 clauses'));
 
     const res = await request(app)
@@ -189,6 +197,58 @@ describe('GET /api/rooms/active', () => {
 
   it('should return 401 without session token', async () => {
     const res = await request(app).get('/api/rooms/active');
+
+    expect(res.status).toBe(401);
+    expect(res.body).toEqual({ error: 'Session token required' });
+  });
+});
+
+describe('GET /api/rooms/discover', () => {
+  let app: express.Express;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    app = createTestApp();
+  });
+
+  it('should return grouped discoverable rooms', async () => {
+    mockedValidateSession.mockResolvedValue(true);
+    mockedDiscoverRooms.mockResolvedValue({
+      groups: [
+        {
+          superTopicId: 'st-1',
+          superTopicName: 'מדעי החברה',
+          rooms: [
+            {
+              id: 'room-1',
+              subTopicId: 'sub-1',
+              subTopicName: 'אי-שוויון',
+              superTopicId: 'st-1',
+              superTopicName: 'מדעי החברה',
+              participantCount: 2,
+              maxParticipants: 5,
+              status: 'active',
+              createdAt: '2024-01-01T00:00:00.000Z',
+              promptPreview: 'דיון על פערים חברתיים',
+            },
+          ],
+        },
+      ],
+      totalRooms: 1,
+    });
+
+    const res = await request(app)
+      .get('/api/rooms/discover')
+      .set('X-Session-Token', 'valid-token');
+
+    expect(res.status).toBe(200);
+    expect(res.body.totalRooms).toBe(1);
+    expect(res.body.groups[0].rooms[0].id).toBe('room-1');
+    expect(mockedDiscoverRooms).toHaveBeenCalledOnce();
+  });
+
+  it('should return 401 without session token', async () => {
+    const res = await request(app).get('/api/rooms/discover');
 
     expect(res.status).toBe(401);
     expect(res.body).toEqual({ error: 'Session token required' });

@@ -8,14 +8,17 @@ interface RoomState {
   activeVote: { voteId: string; status: string } | null;
   roomStatus: 'active' | 'voting' | 'closing' | null;
   myAlias: NumericAlias | null;
+  baselineAssumptionsId: string | null;
 
   // Actions
   setParticipants: (participants: NumericAlias[]) => void;
+  setMessages: (messages: ProcessedMessage[]) => void;
   addMessage: (message: ProcessedMessage) => void;
   setSystemPrompt: (prompt: SystemPrompt) => void;
   setActiveVote: (vote: { voteId: string; status: string } | null) => void;
   setRoomStatus: (status: 'active' | 'voting' | 'closing' | null) => void;
   setMyAlias: (alias: NumericAlias | null) => void;
+  setBaselineAssumptionsId: (id: string | null) => void;
   addParticipant: (alias: NumericAlias) => void;
   removeParticipant: (alias: NumericAlias) => void;
   resetRoom: () => void;
@@ -28,13 +31,16 @@ export const useRoomStore = create<RoomState>((set) => ({
   activeVote: null,
   roomStatus: null,
   myAlias: null,
+  baselineAssumptionsId: null,
 
   setParticipants: (participants) => set({ participants }),
+  setMessages: (messages) => set({ messages }),
   addMessage: (message) => set((state) => ({ messages: [...state.messages, message] })),
   setSystemPrompt: (prompt) => set({ systemPrompt: prompt }),
   setActiveVote: (vote) => set({ activeVote: vote }),
   setRoomStatus: (status) => set({ roomStatus: status }),
   setMyAlias: (alias) => set({ myAlias: alias }),
+  setBaselineAssumptionsId: (id) => set({ baselineAssumptionsId: id }),
   addParticipant: (alias) =>
     set((state) => ({
       participants: state.participants.includes(alias)
@@ -53,5 +59,6 @@ export const useRoomStore = create<RoomState>((set) => ({
       activeVote: null,
       roomStatus: null,
       myAlias: null,
+      baselineAssumptionsId: null,
     }),
 }));

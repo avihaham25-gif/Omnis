@@ -3,6 +3,8 @@ import { ollamaChat } from './ollama-client.js';
 import { pool } from '../db/index.js';
 import { redis, REDIS_KEYS } from '../redis/index.js';
 import { getSubTopicReputation } from './reputation-engine.js';
+import { detectLanguage } from './localization.js';
+import { extractUrls } from './url-utils.js';
 import type { ProcessedMessage, ParticipantInfo, ParticipantRating, SummaryReport, SystemPrompt, NumericAlias } from '@omnis/shared';
 
 /**
@@ -109,6 +111,7 @@ export async function triggerHeatmapUpdate(report: SummaryReport): Promise<void>
  * @param participants - Participant info (alias + reputation in sub-topic)
  * @param systemPrompt - The room's system prompt (for context)
  * @param startTime - When the room was created
+ * @param acceptLanguage - Optional Accept-Language header for localization
  * @returns The generated SummaryReport
  */
 export async function generateReport(
@@ -118,10 +121,14 @@ export async function generateReport(
   messages: ProcessedMessage[],
   participants: ParticipantInfo[],
   systemPrompt: SystemPrompt,
-  startTime: Date
+  startTime: Date,
+  acceptLanguage?: string
 ): Promise<SummaryReport> {
   const endTime = new Date();
   const durationMinutes = Math.round((endTime.getTime() - startTime.getTime()) / 60000);
+
+  // Detect target language from Accept-Language header
+  const language = detectLanguage(acceptLanguage);
 
   // Build participant ratings (alias + star level based on sub-topic reputation)
   const participantRatings: ParticipantRating[] = participants.map(p => ({
@@ -129,11 +136,23 @@ export async function generateReport(
     subTopicStars: Math.round(p.reputation.starIntensity * 5), // 0-5 stars
   }));
 
-  // Generate conclusions via AI
-  const conclusions = await generateConclusions(messages, systemPrompt);
+  // Generate conclusions via AI (in the detected language)
+  const conclusions = await generateConclusions(messages, systemPrompt, language);
 
   // Estimate consensus level from message patterns
   const consensusLevel = estimateConsensus(messages);
+
+  // Compute authority rating from participant star ratings
+  const authorityRating = computeAuthorityRating(participantRatings);
+
+  // Compute discussion rating from message diversity, depth, and consensus
+  const discussionRating = computeDiscussionRating(messages, consensusLevel);
+
+  // Extract source URLs from messages
+  const sourceLinks = extractUrls(messages);
+
+  // Resolve assumptions document link from sub-topic data
+  const assumptionsDocumentLink = await resolveAssumptionsDocumentLink(subTopicId);
 
   // Build the report
   const reportId = uuidv4();
@@ -149,20 +168,26 @@ export async function generateReport(
     systemPromptLink: `/api/rooms/${roomId}/prompt`,
     consensusLevel,
     createdAt: endTime,
+    authorityRating,
+    discussionRating,
+    sourceLinks,
+    assumptionsDocumentLink,
   };
 
   // Persist to PostgreSQL
   await pool.query(
     `INSERT INTO summary_reports 
      (id, chat_room_id, sub_topic_id, super_topic_id, start_time, end_time, duration_minutes, 
-      participant_count, participant_ratings, conclusions, consensus_level, system_prompt_link, created_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+      participant_count, participant_ratings, conclusions, consensus_level, system_prompt_link, created_at,
+      authority_rating, discussion_rating, source_links, assumptions_document_link)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
     [
       reportId, roomId, subTopicId, superTopicId,
       startTime, endTime, durationMinutes,
       participants.length, JSON.stringify(participantRatings),
       JSON.stringify(conclusions), consensusLevel,
       report.systemPromptLink, endTime,
+      authorityRating, discussionRating, JSON.stringify(sourceLinks), assumptionsDocumentLink,
     ]
   );
 
@@ -182,7 +207,8 @@ export async function generateReport(
  */
 export async function generateConclusions(
   messages: ProcessedMessage[],
-  systemPrompt: SystemPrompt
+  systemPrompt: SystemPrompt,
+  language: string = 'he'
 ): Promise<string[]> {
   if (messages.length === 0) {
     return ['לא נוצרו מסקנות — הדיון היה קצר מדי.'];
@@ -194,6 +220,18 @@ export async function generateConclusions(
     .map(m => `[${m.senderAlias}]: ${m.content}`)
     .join('\n');
 
+  // Map language codes to display names for the AI prompt
+  const languageNames: Record<string, string> = {
+    he: 'Hebrew (עברית)',
+    en: 'English',
+    ar: 'Arabic (العربية)',
+    ru: 'Russian (Русский)',
+    fr: 'French (Français)',
+    es: 'Spanish (Español)',
+    de: 'German (Deutsch)',
+  };
+  const languageName = languageNames[language] || 'Hebrew (עברית)';
+
   try {
     const systemPrompt = `You are a discussion summarizer. Generate 5-10 concise conclusions (מסקנות) from the following discussion.
 
@@ -201,7 +239,7 @@ DISCUSSION TOPIC/RULES:
 ${promptContext}
 
 RULES:
-1. Write conclusions in Hebrew
+1. Write conclusions in ${languageName}
 2. Each conclusion should be 1-2 sentences maximum
 3. Focus on THEMATIC insights, NOT on individual participants
 4. Do NOT reference participants by alias number
@@ -244,6 +282,27 @@ function getFallbackConclusions(): string[] {
     'הדיון תרם להבנה מעמיקה יותר של הנושא.',
     'ניתן להמשיך ולפתח את הרעיונות שעלו.',
   ];
+}
+
+/**
+ * Resolves the assumptions document link for a sub-topic.
+ * Queries the sub_topics table for an assumptions_document_link field.
+ * Returns null if the field doesn't exist or no link is available.
+ */
+async function resolveAssumptionsDocumentLink(subTopicId: string): Promise<string | null> {
+  try {
+    const result = await pool.query<{ assumptions_document_link?: string | null }>(
+      `SELECT assumptions_document_link FROM sub_topics WHERE id = $1`,
+      [subTopicId]
+    );
+    if (result.rows.length > 0 && result.rows[0].assumptions_document_link) {
+      return result.rows[0].assumptions_document_link;
+    }
+    return null;
+  } catch {
+    // Column may not exist yet or query may fail — graceful fallback to null
+    return null;
+  }
 }
 
 /**
@@ -345,4 +404,62 @@ export function buildParticipantRatings(participants: ParticipantInfo[]): Partic
     alias: p.alias,
     subTopicStars: intensityToStars(p.reputation.starIntensity),
   }));
+}
+
+/**
+ * Computes discussion_rating from message diversity, depth, and consensus.
+ *
+ * Formula:
+ *   diversity = min(uniqueSenders / 5, 1)
+ *   depth = min(avgMessageLength / 100, 1)
+ *   consensus = consensusLevel / 100
+ *   score = round((diversity * 0.3 + depth * 0.4 + consensus * 0.3) * 9 + 1)
+ *
+ * Result is clamped to 1-10.
+ *
+ * @param messages - Processed messages from the discussion
+ * @param consensusLevel - Consensus level (0-100)
+ * @returns Integer rating 1-10
+ */
+export function computeDiscussionRating(messages: ProcessedMessage[], consensusLevel: number): number {
+  // Count unique senders
+  const uniqueSenders = new Set(messages.map(m => m.senderAlias)).size;
+
+  // Compute average message length
+  const totalLength = messages.reduce((sum, m) => sum + m.content.length, 0);
+  const avgMessageLength = messages.length > 0 ? totalLength / messages.length : 0;
+
+  // Compute components
+  const diversity = Math.min(uniqueSenders / 5, 1);
+  const depth = Math.min(avgMessageLength / 100, 1);
+  const consensus = consensusLevel / 100;
+
+  // Weighted formula scaled to 1-10
+  const rawScore = (diversity * 0.3 + depth * 0.4 + consensus * 0.3) * 9 + 1;
+  const score = Math.round(rawScore);
+
+  // Clamp to 1-10
+  return Math.max(1, Math.min(10, score));
+}
+
+/**
+ * Computes the authority rating for a summary report.
+ *
+ * Formula: round(average(participant.subTopicStars) * 2), clamped to [1, 10]
+ * - subTopicStars ranges 0-5, so average * 2 gives range 0-10
+ * - Minimum result is 1 (clamp)
+ *
+ * @param participantRatings - Array of participant ratings with subTopicStars (0-5)
+ * @returns Integer authority rating in range 1-10
+ */
+export function computeAuthorityRating(participantRatings: ParticipantRating[]): number {
+  if (participantRatings.length === 0) {
+    return 1;
+  }
+
+  const totalStars = participantRatings.reduce((sum, p) => sum + p.subTopicStars, 0);
+  const average = totalStars / participantRatings.length;
+  const raw = Math.round(average * 2);
+
+  return Math.max(1, Math.min(10, raw));
 }

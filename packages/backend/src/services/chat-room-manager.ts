@@ -3,7 +3,20 @@ import { redis } from '../redis/index.js';
 import { REDIS_KEYS, serialize, deserialize, cleanupRoomData } from '../redis/index.js';
 import { pool } from '../db/index.js';
 import { assignAlias, getAlias } from './session-manager.js';
-import type { Room, SystemPrompt, SessionToken, JoinResult, NumericAlias } from '@omnis/shared';
+import type {
+  Room,
+  SystemPrompt,
+  SessionToken,
+  JoinResult,
+  NumericAlias,
+  ProcessedMessage,
+  DiscoverableRoom,
+  RoomDiscoveryGroup,
+  RoomDiscoveryResponse,
+} from '@omnis/shared';
+import type { RoomDataSnapshot } from './report-engine.js';
+import { countActiveParticipants, generateAnalyticalReport } from './report-engine.js';
+import { saveBaselineAssumptions, deleteBaselineAssumptions } from './baseline-assumptions.js';
 
 /**
  * Public room state visible to clients.
@@ -17,6 +30,8 @@ export interface PublicRoomState {
   participants: NumericAlias[];  // Only alias numbers, NO tokens
   status: 'active' | 'voting' | 'closing';
   createdAt: string;
+  /** Filename of the baseline assumptions JSON captured at room creation */
+  baselineAssumptionsId: string | null;
 }
 
 export interface LeaveRoomResult {
@@ -92,12 +107,21 @@ export async function createRoom(
   const roomId = uuidv4();
   const now = new Date();
 
+  // Capture exact user-provided baseline assumptions (system prompt clauses) as a JSON file
+  const userAssumptions = systemPrompt.clauses.map((clause) => clause.content);
+  const baselineAssumptionsId = await saveBaselineAssumptions(roomId, subTopicId, userAssumptions);
+
   // Store room metadata in PostgreSQL (NO session tokens stored here)
-  await pool.query(
-    `INSERT INTO chat_rooms (id, sub_topic_id, system_prompt, participant_count, status, created_at)
-     VALUES ($1, $2, $3, $4, $5, $6)`,
-    [roomId, subTopicId, JSON.stringify(systemPrompt), 0, 'active', now]
-  );
+  try {
+    await pool.query(
+      `INSERT INTO chat_rooms (id, sub_topic_id, system_prompt, participant_count, status, created_at, baseline_assumptions_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [roomId, subTopicId, JSON.stringify(systemPrompt), 0, 'active', now, baselineAssumptionsId]
+    );
+  } catch (err) {
+    await deleteBaselineAssumptions(baselineAssumptionsId);
+    throw err;
+  }
 
   // Store ephemeral room state in Redis (includes founders for lifetime of room only)
   const roomKey = REDIS_KEYS.room(roomId);
@@ -108,6 +132,7 @@ export async function createRoom(
     createdAt: now.toISOString(),
     founders: serialize(founders),
     subTopicId: subTopicId,
+    baselineAssumptionsId,
   });
 
   // Update sub_topic open_rooms count
@@ -124,6 +149,7 @@ export async function createRoom(
     maxParticipants: 5,
     createdAt: now,
     founders,
+    baselineAssumptionsId,
   };
 
   return room;
@@ -315,7 +341,11 @@ export async function leaveRoom(
   if (updatedParticipants.length === 0) {
     // LAST USER LEFT — close the room
 
-    // Update PostgreSQL: mark room as closed
+    // SNAPSHOT before cleanup: capture all Redis data for report generation
+    // This MUST happen BEFORE cleanupRoomData destroys messages and aliases
+    const snapshot = await snapshotRoomData(roomId, subTopicId);
+
+    // Update PostgreSQL: mark room as closed (closes room to new participants immediately)
     await pool.query(
       `UPDATE chat_rooms SET status = 'closed', closed_at = NOW(), participant_count = 0 WHERE id = $1`,
       [roomId]
@@ -332,6 +362,17 @@ export async function leaveRoom(
     // After this, no trace of who participated remains
     await cleanupRoomData(roomId);
 
+    // Fire-and-forget: generate analytical report from the snapshot
+    // Report generation is async and does NOT block the room closure response
+    if (snapshot) {
+      console.log(`DEBUG: Starting report generation for room ${roomId}, subTopicId=${subTopicId}, superTopicId=${snapshot.superTopicId}, messages=${snapshot.messages.length}`);
+      generateAnalyticalReport(snapshot).catch((err) => {
+        console.error(`[ReportEngine] Generation failed for room ${roomId}:`, err instanceof Error ? err.message : err);
+      });
+    } else {
+      console.error(`DEBUG: snapshotRoomData returned null for room ${roomId} — report NOT generated`);
+    }
+
     return { roomClosed: true, subTopicId };
   }
 
@@ -347,6 +388,170 @@ export async function leaveRoom(
   return { roomClosed: false, subTopicId };
 }
 
+
+/**
+ * Captures a snapshot of all room data from Redis before cleanup.
+ *
+ * This function reads messages, aliases, system prompt, and room metadata
+ * from Redis and builds a `RoomDataSnapshot` object that the report engine
+ * uses to generate the analytical report.
+ *
+ * MUST be called BEFORE `cleanupRoomData()` — once cleanup runs, the data
+ * is permanently destroyed.
+ *
+ * @param roomId - The room to snapshot
+ * @param subTopicId - The sub-topic this room belongs to
+ * @returns A complete RoomDataSnapshot, or null if Redis data is already missing
+ */
+export async function snapshotRoomData(
+  roomId: string,
+  subTopicId: string
+): Promise<RoomDataSnapshot | null> {
+  try {
+    const roomKey = REDIS_KEYS.room(roomId);
+    const messagesKey = REDIS_KEYS.messages(roomId);
+    const aliasesKey = REDIS_KEYS.aliases(roomId);
+
+    // Read all required data from Redis in parallel
+    const [systemPromptJson, createdAt, messagesRaw, aliasEntries, baselineAssumptionsIdFromRedis] =
+      await Promise.all([
+      redis.hget(roomKey, 'systemPrompt'),
+      redis.hget(roomKey, 'createdAt'),
+      redis.lrange(messagesKey, 0, -1),
+      redis.hgetall(aliasesKey),
+      redis.hget(roomKey, 'baselineAssumptionsId'),
+    ]);
+
+    // If critical room data is missing, the room was already cleaned up
+    if (!systemPromptJson || !createdAt) {
+      return null;
+    }
+
+    // Deserialize messages from Redis list
+    const messages: ProcessedMessage[] = messagesRaw.map(
+      (raw) => deserialize<ProcessedMessage>(raw)
+    );
+
+    // Build aliases map (sessionToken → aliasNumber as string)
+    const aliases: Record<string, string> = aliasEntries ?? {};
+
+    // Deserialize the system prompt
+    const systemPrompt: SystemPrompt = deserialize<SystemPrompt>(systemPromptJson);
+
+    // Fetch superTopicId from PostgreSQL (sub_topics table)
+    const superTopicResult = await pool.query<{ super_topic_id: string }>(
+      `SELECT super_topic_id FROM sub_topics WHERE id = $1`,
+      [subTopicId]
+    );
+
+    const superTopicId = superTopicResult.rows[0]?.super_topic_id;
+
+    if (!superTopicId) {
+      console.error(`[snapshotRoomData] No super_topic_id found for sub_topic ${subTopicId} — cannot generate report`);
+      return null;
+    }
+
+    // Count unique participants who actually sent messages
+    const participantCount = countActiveParticipants(messages);
+
+    // Baseline assumptions ID: prefer Redis (authoritative during room lifetime), fallback to PostgreSQL
+    let baselineAssumptionsId = baselineAssumptionsIdFromRedis;
+    if (!baselineAssumptionsId) {
+      const roomMetaResult = await pool.query<{ baseline_assumptions_id: string | null }>(
+        `SELECT baseline_assumptions_id FROM chat_rooms WHERE id = $1`,
+        [roomId]
+      );
+      baselineAssumptionsId = roomMetaResult.rows[0]?.baseline_assumptions_id ?? null;
+    }
+
+    const snapshot: RoomDataSnapshot = {
+      roomId,
+      subTopicId,
+      superTopicId,
+      messages,
+      aliases,
+      systemPrompt,
+      createdAt,
+      participantCount,
+      baselineAssumptionsId,
+    };
+
+    return snapshot;
+  } catch (err) {
+    console.error(
+      `[snapshotRoomData] Failed to snapshot room ${roomId}: ${err instanceof Error ? err.message : 'unknown'}`
+    );
+    return null;
+  }
+}
+
+/**
+ * Lists all live chat rooms grouped by super-topic for Room Discovery.
+ * Only includes rooms that exist in both PostgreSQL (status=active) and Redis.
+ */
+export async function discoverRooms(): Promise<RoomDiscoveryResponse> {
+  const result = await pool.query<{
+    id: string;
+    sub_topic_id: string;
+    sub_topic_name: string;
+    super_topic_id: string;
+    super_topic_name: string;
+    participant_count: string;
+    status: string;
+    created_at: Date;
+    system_prompt: SystemPrompt | string;
+  }>(
+    `SELECT cr.id, cr.sub_topic_id, cr.participant_count, cr.status, cr.created_at, cr.system_prompt,
+            st.name AS sub_topic_name, st.super_topic_id, sup.name AS super_topic_name
+     FROM chat_rooms cr
+     JOIN sub_topics st ON st.id = cr.sub_topic_id
+     JOIN super_topics sup ON sup.id = st.super_topic_id
+     WHERE cr.status = 'active'
+     ORDER BY sup.name, st.name, cr.created_at DESC`
+  );
+
+  const groupsMap = new Map<string, RoomDiscoveryGroup>();
+
+  for (const row of result.rows) {
+    const roomKey = REDIS_KEYS.room(row.id);
+    const exists = await redis.exists(roomKey);
+    if (!exists) continue;
+
+    const systemPrompt: SystemPrompt =
+      typeof row.system_prompt === 'string'
+        ? (JSON.parse(row.system_prompt) as SystemPrompt)
+        : row.system_prompt;
+    const promptPreview = systemPrompt.clauses[0]?.content?.slice(0, 100) ?? '';
+
+    const room: DiscoverableRoom = {
+      id: row.id,
+      subTopicId: row.sub_topic_id,
+      subTopicName: row.sub_topic_name,
+      superTopicId: row.super_topic_id,
+      superTopicName: row.super_topic_name,
+      participantCount: parseInt(row.participant_count, 10) || 0,
+      maxParticipants: 5,
+      status: row.status as DiscoverableRoom['status'],
+      createdAt: row.created_at.toISOString(),
+      promptPreview,
+    };
+
+    let group = groupsMap.get(row.super_topic_id);
+    if (!group) {
+      group = {
+        superTopicId: row.super_topic_id,
+        superTopicName: row.super_topic_name,
+        rooms: [],
+      };
+      groupsMap.set(row.super_topic_id, group);
+    }
+    group.rooms.push(room);
+  }
+
+  const groups = Array.from(groupsMap.values());
+  const totalRooms = groups.reduce((sum, group) => sum + group.rooms.length, 0);
+  return { groups, totalRooms };
+}
 
 /**
  * Gets all active rooms for a session (the user's open tabs).
@@ -373,12 +578,14 @@ export async function getRoomState(roomId: string): Promise<PublicRoomState | nu
   const roomKey = REDIS_KEYS.room(roomId);
 
   // Get room fields from Redis
-  const [participantsJson, systemPromptJson, status, createdAt, subTopicId] = await Promise.all([
+  const [participantsJson, systemPromptJson, status, createdAt, subTopicId, baselineAssumptionsIdFromRedis] =
+    await Promise.all([
     redis.hget(roomKey, 'participants'),
     redis.hget(roomKey, 'systemPrompt'),
     redis.hget(roomKey, 'status'),
     redis.hget(roomKey, 'createdAt'),
     redis.hget(roomKey, 'subTopicId'),
+    redis.hget(roomKey, 'baselineAssumptionsId'),
   ]);
 
   // Room doesn't exist
@@ -390,6 +597,15 @@ export async function getRoomState(roomId: string): Promise<PublicRoomState | nu
   const participants: NumericAlias[] = deserialize<NumericAlias[]>(participantsJson);
   const systemPrompt: SystemPrompt = deserialize<SystemPrompt>(systemPromptJson);
 
+  let baselineAssumptionsId = baselineAssumptionsIdFromRedis;
+  if (!baselineAssumptionsId) {
+    const roomMetaResult = await pool.query<{ baseline_assumptions_id: string | null }>(
+      `SELECT baseline_assumptions_id FROM chat_rooms WHERE id = $1`,
+      [roomId]
+    );
+    baselineAssumptionsId = roomMetaResult.rows[0]?.baseline_assumptions_id ?? null;
+  }
+
   return {
     id: roomId,
     subTopicId,
@@ -397,6 +613,7 @@ export async function getRoomState(roomId: string): Promise<PublicRoomState | nu
     participants,  // Only numbers [1, 3, 4] — no tokens
     status: status as 'active' | 'voting' | 'closing',
     createdAt,
+    baselineAssumptionsId,
     // NOTE: 'founders' field is intentionally NOT included
   };
 }

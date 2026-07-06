@@ -315,6 +315,10 @@ describe('updateFromReport', () => {
     systemPromptLink: '/api/rooms/r-1/prompt',
     consensusLevel: 65,
     createdAt: new Date(),
+    authorityRating: 5,
+    discussionRating: 5,
+    sourceLinks: [],
+    assumptionsDocumentLink: null,
   };
 
   beforeEach(() => {

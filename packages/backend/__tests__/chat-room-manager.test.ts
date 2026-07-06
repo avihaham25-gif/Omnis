@@ -57,6 +57,12 @@ vi.mock('../src/services/session-manager.js', () => ({
   getAlias: vi.fn().mockResolvedValue(null),
 }));
 
+// Mock baseline-assumptions (avoid filesystem writes in unit tests)
+vi.mock('../src/services/baseline-assumptions.js', () => ({
+  saveBaselineAssumptions: vi.fn().mockImplementation(async (roomId: string) => `${roomId}.json`),
+  deleteBaselineAssumptions: vi.fn().mockResolvedValue(undefined),
+}));
+
 import {
   createRoom,
   joinRoom,
@@ -71,10 +77,13 @@ import { redis } from '../src/redis/index.js';
 import { REDIS_KEYS, serialize } from '../src/redis/index.js';
 import { pool } from '../src/db/index.js';
 import { assignAlias, getAlias } from '../src/services/session-manager.js';
+import { deleteBaselineAssumptions } from '../src/services/baseline-assumptions.js';
 import type { SystemPrompt, SessionToken } from '@omnis/shared';
 
 // UUID v4 regex pattern
+// UUID v4 regex pattern
 const UUID_V4_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const mockedDeleteBaselineAssumptions = vi.mocked(deleteBaselineAssumptions);
 
 function makeValidPrompt(clauseCount = 1): SystemPrompt {
   return {
@@ -189,6 +198,7 @@ describe('createRoom', () => {
     expect(room.maxParticipants).toBe(5);
     expect(room.createdAt).toBeInstanceOf(Date);
     expect(room.founders).toEqual(makeValidFounders(2));
+    expect(room.baselineAssumptionsId).toBe(`${room.id}.json`);
   });
 
   it('should throw when prompt has empty clauses array', async () => {
@@ -238,7 +248,18 @@ describe('createRoom', () => {
       createdAt: expect.any(String),
       founders: serialize(founders),
       subTopicId: 'sub-topic-1',
+      baselineAssumptionsId: `${room.id}.json`,
     });
+  });
+
+  it('should rollback assumptions file when PostgreSQL insert fails', async () => {
+    vi.mocked(pool.query).mockRejectedValueOnce(new Error('DB insert failed'));
+
+    await expect(
+      createRoom('sub-topic-1', makeValidPrompt(1), makeValidFounders(1))
+    ).rejects.toThrow('DB insert failed');
+
+    expect(mockedDeleteBaselineAssumptions).toHaveBeenCalledWith(expect.stringMatching(/\.json$/));
   });
 
   it('should store metadata in PostgreSQL (INSERT into chat_rooms)', async () => {
@@ -248,6 +269,7 @@ describe('createRoom', () => {
     // First call is the INSERT into chat_rooms
     const firstCall = vi.mocked(pool.query).mock.calls[0];
     expect(firstCall[0]).toContain('INSERT INTO chat_rooms');
+    expect(firstCall[0]).toContain('baseline_assumptions_id');
     expect(firstCall[1]).toEqual([
       room.id,
       'sub-topic-1',
@@ -255,6 +277,7 @@ describe('createRoom', () => {
       0,
       'active',
       expect.any(Date),
+      `${room.id}.json`,
     ]);
   });
 
@@ -609,7 +632,8 @@ describe('getRoomState', () => {
       .mockResolvedValueOnce(serialize(prompt))            // systemPrompt
       .mockResolvedValueOnce('active')                     // status
       .mockResolvedValueOnce('2024-01-01T00:00:00.000Z')  // createdAt
-      .mockResolvedValueOnce('sub-topic-1');               // subTopicId
+      .mockResolvedValueOnce('sub-topic-1')               // subTopicId
+      .mockResolvedValueOnce('room-baseline.json');        // baselineAssumptionsId
 
     const state = await getRoomState(testRoomId);
 
@@ -620,6 +644,7 @@ describe('getRoomState', () => {
     expect(state!.participants).toEqual([1, 3, 5]);
     expect(state!.status).toBe('active');
     expect(state!.createdAt).toBe('2024-01-01T00:00:00.000Z');
+    expect(state!.baselineAssumptionsId).toBe('room-baseline.json');
   });
 
   it('should return null when room does not exist (all hget return null)', async () => {
@@ -636,7 +661,8 @@ describe('getRoomState', () => {
       .mockResolvedValueOnce(serialize(makeValidPrompt(1))) // systemPrompt
       .mockResolvedValueOnce('voting')                     // status
       .mockResolvedValueOnce('2024-06-15T12:00:00.000Z')  // createdAt
-      .mockResolvedValueOnce('sub-topic-2');               // subTopicId
+      .mockResolvedValueOnce('sub-topic-2')               // subTopicId
+      .mockResolvedValueOnce(null);                        // baselineAssumptionsId
 
     const state = await getRoomState(testRoomId);
 
@@ -662,7 +688,8 @@ describe('getRoomState', () => {
       .mockResolvedValueOnce(serialize(prompt))            // systemPrompt
       .mockResolvedValueOnce('active')                     // status
       .mockResolvedValueOnce('2024-03-10T08:30:00.000Z')  // createdAt
-      .mockResolvedValueOnce('sub-topic-3');               // subTopicId
+      .mockResolvedValueOnce('sub-topic-3')               // subTopicId
+      .mockResolvedValueOnce(null);                        // baselineAssumptionsId
 
     const state = await getRoomState(testRoomId);
 
@@ -677,7 +704,8 @@ describe('getRoomState', () => {
       .mockResolvedValueOnce(serialize(makeValidPrompt(1))) // systemPrompt
       .mockResolvedValueOnce('active')                     // status
       .mockResolvedValueOnce('2024-01-01T00:00:00.000Z')  // createdAt
-      .mockResolvedValueOnce('sub-topic-1');               // subTopicId
+      .mockResolvedValueOnce('sub-topic-1')               // subTopicId
+      .mockResolvedValueOnce(null);                        // baselineAssumptionsId
 
     const state = await getRoomState(testRoomId);
 
@@ -694,7 +722,8 @@ describe('getRoomState', () => {
       .mockResolvedValueOnce(serialize(makeValidPrompt(1))) // systemPrompt
       .mockResolvedValueOnce('active')                     // status
       .mockResolvedValueOnce('2024-01-01T00:00:00.000Z')  // createdAt
-      .mockResolvedValueOnce('sub-topic-1');               // subTopicId
+      .mockResolvedValueOnce('sub-topic-1')               // subTopicId
+      .mockResolvedValueOnce(null);                        // baselineAssumptionsId
 
     const state = await getRoomState(testRoomId);
 

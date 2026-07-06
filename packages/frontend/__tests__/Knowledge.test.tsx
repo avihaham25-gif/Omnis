@@ -63,6 +63,7 @@ const makeReport = (overrides: Partial<{
   participant_ratings: Array<{ alias: number; subTopicStars: number }>;
   conclusions: string[];
   consensus_level: number;
+  assumptions_document_link: string | null;
 }> = {}) => ({
   id: 'report-1',
   sub_topic_id: 'sub-geopolitics',
@@ -203,6 +204,30 @@ describe('SummaryReportCard (task 21.2)', () => {
     expect(screen.getByText(/× 1/)).toBeInTheDocument();
   });
 
+  it('should show assumptions document reference below conclusions when expanded', async () => {
+    const SummaryReportCard = await getCard();
+    const reportId = 'a1b2c3d4-e5f6-4789-a012-3456789abcde';
+    render(
+      <MemoryRouter>
+        <SummaryReportCard
+          report={makeReport({
+            id: reportId,
+            assumptions_document_link: `/data/assumptions/${reportId}.json`,
+          })}
+          isExpanded={true}
+          onToggle={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByText('מסמך הנחות יסוד:')).toBeInTheDocument();
+    expect(screen.getByText(`${reportId}.json`)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'צפייה במסמך הנחות יסוד' })).toHaveAttribute(
+      'href',
+      `http://localhost:3000/data/assumptions/${reportId}.json`
+    );
+  });
+
   it('should NOT expose session tokens or aliases in the DOM', async () => {
     const SummaryReportCard = await getCard();
     const { container } = render(
@@ -249,7 +274,7 @@ describe('SummaryReportCard (task 21.2)', () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 21.1 — KnowledgePage
+// 21.1 — KnowledgePage (hierarchical API)
 // ─────────────────────────────────────────────────────────────────────────────
 describe('KnowledgePage (task 21.1)', () => {
   beforeEach(() => { vi.clearAllMocks(); });
@@ -258,6 +283,40 @@ describe('KnowledgePage (task 21.1)', () => {
     const mod = await import('../src/pages/KnowledgePage');
     return mod.KnowledgePage;
   }
+
+  /** Helper: creates a hierarchical response matching the new API format */
+  const makeHierarchicalResponse = (overrides: Partial<{
+    superTopics: Array<{
+      id: string;
+      name: string;
+      subTopics: Array<{
+        id: string;
+        name: string;
+        reports: ReturnType<typeof makeReport>[];
+      }>;
+    }>;
+    page: number;
+    pageSize: number;
+    hasMore: boolean;
+  }> = {}) => ({
+    superTopics: overrides.superTopics ?? [],
+    page: overrides.page ?? 1,
+    pageSize: overrides.pageSize ?? 20,
+    hasMore: overrides.hasMore ?? false,
+  });
+
+  const makeHierarchicalWithReports = (reports: ReturnType<typeof makeReport>[]) =>
+    makeHierarchicalResponse({
+      superTopics: [{
+        id: 'st-1',
+        name: 'גיאופוליטיקה',
+        subTopics: [{
+          id: 'sub-1',
+          name: 'סכסוכים בינלאומיים',
+          reports,
+        }],
+      }],
+    });
 
   it('should show loading state initially', async () => {
     global.fetch = vi.fn().mockReturnValue(new Promise(() => {})); // never resolves
@@ -270,18 +329,13 @@ describe('KnowledgePage (task 21.1)', () => {
     expect(screen.getByText('טוען דוחות...')).toBeInTheDocument();
   });
 
-  it('should render reports after fetch', async () => {
+  it('should render reports after fetch in hierarchical structure', async () => {
     global.fetch = vi.fn().mockResolvedValue({
       json: () =>
-        Promise.resolve({
-          reports: [
-            makeReport({ id: 'r1', participant_count: 3 }),
-            makeReport({ id: 'r2', participant_count: 5 }),
-          ],
-          page: 1,
-          pageSize: 20,
-          hasMore: false,
-        }),
+        Promise.resolve(makeHierarchicalWithReports([
+          makeReport({ id: 'r1', participant_count: 3 }),
+          makeReport({ id: 'r2', participant_count: 5 }),
+        ])),
     });
 
     const KnowledgePage = await getPage();
@@ -293,17 +347,15 @@ describe('KnowledgePage (task 21.1)', () => {
 
     await waitFor(() => expect(screen.getByText('3 משתתפים')).toBeInTheDocument());
     expect(screen.getByText('5 משתתפים')).toBeInTheDocument();
+    // Verify hierarchical structure renders super-topic name (appears in both dropdown and heading)
+    expect(screen.getAllByText('גיאופוליטיקה').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('סכסוכים בינלאומיים').length).toBeGreaterThanOrEqual(1);
   });
 
   it('should show empty state when no reports', async () => {
     global.fetch = vi.fn().mockResolvedValue({
       json: () =>
-        Promise.resolve({
-          reports: [],
-          page: 1,
-          pageSize: 20,
-          hasMore: false,
-        }),
+        Promise.resolve(makeHierarchicalResponse({ superTopics: [] })),
     });
 
     const KnowledgePage = await getPage();
@@ -318,10 +370,10 @@ describe('KnowledgePage (task 21.1)', () => {
     );
   });
 
-  it('should show pagination buttons', async () => {
+  it('should show pagination buttons when reports exist', async () => {
     global.fetch = vi.fn().mockResolvedValue({
       json: () =>
-        Promise.resolve({ reports: [], page: 1, pageSize: 20, hasMore: false }),
+        Promise.resolve(makeHierarchicalWithReports([makeReport()])),
     });
 
     const KnowledgePage = await getPage();
@@ -336,10 +388,10 @@ describe('KnowledgePage (task 21.1)', () => {
     expect(screen.getByLabelText('עמוד הבא')).toBeInTheDocument();
   });
 
-  it('should have filter input', async () => {
+  it('should have super-topic filter dropdown', async () => {
     global.fetch = vi.fn().mockResolvedValue({
       json: () =>
-        Promise.resolve({ reports: [], page: 1, pageSize: 20, hasMore: false }),
+        Promise.resolve(makeHierarchicalResponse({ superTopics: [] })),
     });
 
     const KnowledgePage = await getPage();
@@ -349,15 +401,33 @@ describe('KnowledgePage (task 21.1)', () => {
       </MemoryRouter>,
     );
 
-    const filterInput = screen.getByLabelText('סנן לפי נושא:');
-    expect(filterInput).toBeInTheDocument();
-    expect(filterInput.tagName).toBe('INPUT');
+    const filterSelect = screen.getByLabelText('סינון לפי נושאים');
+    expect(filterSelect).toBeInTheDocument();
+    expect(filterSelect.tagName).toBe('SELECT');
+  });
+
+  it('should have search input', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      json: () =>
+        Promise.resolve(makeHierarchicalResponse({ superTopics: [] })),
+    });
+
+    const KnowledgePage = await getPage();
+    render(
+      <MemoryRouter>
+        <KnowledgePage />
+      </MemoryRouter>,
+    );
+
+    const searchInput = screen.getByLabelText('חיפוש דוחות');
+    expect(searchInput).toBeInTheDocument();
+    expect(searchInput.tagName).toBe('INPUT');
   });
 
   it('previous page button is disabled on page 1', async () => {
     global.fetch = vi.fn().mockResolvedValue({
       json: () =>
-        Promise.resolve({ reports: [], page: 1, pageSize: 20, hasMore: false }),
+        Promise.resolve(makeHierarchicalWithReports([makeReport()])),
     });
 
     const KnowledgePage = await getPage();
@@ -374,7 +444,7 @@ describe('KnowledgePage (task 21.1)', () => {
   it('next page button is disabled when hasMore is false', async () => {
     global.fetch = vi.fn().mockResolvedValue({
       json: () =>
-        Promise.resolve({ reports: [], page: 1, pageSize: 20, hasMore: false }),
+        Promise.resolve(makeHierarchicalWithReports([makeReport()])),
     });
 
     const KnowledgePage = await getPage();
@@ -388,10 +458,10 @@ describe('KnowledgePage (task 21.1)', () => {
     expect(screen.getByLabelText('עמוד הבא')).toBeDisabled();
   });
 
-  it('empty state mentions filter hint when filter is active', async () => {
+  it('empty state mentions filter hint when search query is active', async () => {
     global.fetch = vi.fn().mockResolvedValue({
       json: () =>
-        Promise.resolve({ reports: [], page: 1, pageSize: 20, hasMore: false }),
+        Promise.resolve(makeHierarchicalResponse({ superTopics: [] })),
     });
 
     const KnowledgePage = await getPage();
@@ -401,12 +471,14 @@ describe('KnowledgePage (task 21.1)', () => {
       </MemoryRouter>,
     );
 
-    await waitFor(() => screen.getByLabelText('סנן לפי נושא:'));
-    const filterInput = screen.getByLabelText('סנן לפי נושא:');
-    fireEvent.change(filterInput, { target: { value: 'geopolitics' } });
+    await waitFor(() => screen.getByLabelText('חיפוש דוחות'));
+    const searchInput = screen.getByLabelText('חיפוש דוחות');
+    fireEvent.change(searchInput, { target: { value: 'geopolitics' } });
 
-    await waitFor(() =>
-      expect(screen.getByText(/נסה לשנות את הסינון/)).toBeInTheDocument(),
+    // Wait for debounce (300ms) and re-fetch to complete
+    await waitFor(
+      () => expect(screen.getByText(/נסה לשנות את הסינון או החיפוש/)).toBeInTheDocument(),
+      { timeout: 2000 },
     );
   });
 });

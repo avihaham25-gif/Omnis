@@ -15,7 +15,6 @@ const TOPICS: Array<{ name: string; description: string; subTopicExamples: strin
 ];
 
 interface CreateRoomProps {
-  subTopicId: string;
   suggestedPrompt?: { clauses: { content: string }[] };
   onSubmit: (prompt: { clauses: { content: string }[] }, topic: string, subTopic: string) => void;
   onCancel: () => void;
@@ -26,7 +25,7 @@ type Step = 'topic' | 'prompt';
 /**
  * Room Creation Flow — two-step wizard.
  */
-export function CreateRoom({ subTopicId, suggestedPrompt, onSubmit, onCancel }: CreateRoomProps) {
+export function CreateRoom({ suggestedPrompt, onSubmit, onCancel }: CreateRoomProps) {
   const [step, setStep] = useState<Step>('topic');
   const [selectedTopic, setSelectedTopic] = useState('');
   const [subTopicName, setSubTopicName] = useState('');

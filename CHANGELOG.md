@@ -1,40 +1,35 @@
 # Changelog
 
-## [1.3.0] - In Progress
+## [1.3.0] - 2026-07-06
 
 **Base:** `release/v1.2.0`  
-**Branch:** `feature/room-discovery`
+**Branch:** `feature/room-discovery` → merged into `release/v1.2.0`
 
 ### Overview
 
-Version 1.3.0 introduces **Room Discovery** — a dedicated UI for finding, filtering, and joining active discussion rooms. Today, the `/rooms` page is a placeholder and users must rely on the heatmap or sidebar to discover live debates. This release closes that gap with a first-class discovery experience wired to real backend room state.
+Version 1.3.0 delivers **Room Discovery** — a dedicated UI for finding, filtering, and joining active discussion rooms. The `/rooms` page is no longer a placeholder; users can browse live debates grouped by super-topic, join with one click, and chat in a unified main-window + sidebar experience.
 
-### Roadmap — Room Discovery UI
+### Added — Room Discovery
+- **`GET /api/rooms/discover`** — lists live chat rooms grouped by super-topic (PostgreSQL + Redis verification)
+- **`RoomsPage`** — card-based discovery layout with super-topic sections, filter pills, loading skeletons, and empty states
+- **`RoomCard` / `TopicSection`** — responsive dark-mode cards with occupancy, status badges, and prompt previews
+- Shared types: `DiscoverableRoom`, `RoomDiscoveryGroup`, `RoomDiscoveryResponse`
 
-#### Phase 1: Active Rooms Listing *(In Progress)*
-- Replace the placeholder `/rooms` page with a live list of open chat rooms
-- Consume `GET /api/rooms/active` and surface room metadata (sub-topic, participant count, activity signals)
-- Card-based layout consistent with the Omnis dark-mode design system (RTL / Hebrew)
-- One-click navigation to `/rooms/:id` to join a discussion
+### Added — Chat Interface Integration
+- Prominent **✕** close button on the main chat window (returns to `/rooms`)
+- Unified **message routing** via `socket-manager` — main chat and sidebar stay in sync for all participants
+- Join CTA renamed to **להצטרפות**; joined rooms show green **אתה בפנים** label on discovery cards
+- Sidebar history and alias carry over when opening the full-page chat view
 
-#### Phase 2: Search & Filtering
-- Filter rooms by super-topic and sub-topic
-- Text search across topic names
-- Sort by recency, participant count, and consensus level
+### Changed
+- `socket-manager` dispatches `new-message` to both `room-store` (full-page) and `sidebar-store` when applicable
+- `useRoom` syncs sidebar messages/alias on full-page entry; removed duplicate listeners in `SidebarChatPanel`
 
-#### Phase 3: Heatmap Integration
-- Cross-link discovery cards with heatmap tiles (topic context without leaving the flow)
-- Highlight rooms that correspond to "hot" heatmap cells
-- Deep-link from heatmap tooltip → Room Discovery pre-filtered view
-
-#### Phase 4: Empty & Loading States
-- Skeleton loaders and graceful empty states when no rooms are active
-- Clear call-to-action to create a new room via the existing Create Room flow
-
-### Planned (not yet started)
-- Room preview panel (recent message count, consensus snapshot) without entering the room
-- Favorites / pinned topics integration with heatmap favorites store
-- Real-time list updates via Socket.IO when rooms open or close
+### Future enhancements (deferred)
+- Text search and sort across discovery listings
+- Heatmap cross-links and deep-links into pre-filtered discovery
+- Room preview panel without entering the room
+- Real-time discovery list updates via Socket.IO
 
 ---
 

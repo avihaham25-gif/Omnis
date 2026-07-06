@@ -5,7 +5,7 @@ import { getSocket } from '../../services/socket-manager';
 import { api } from '../../services/api';
 import { MessageBubble } from './MessageBubble';
 import { MessageInput } from './MessageInput';
-import type { NumericAlias, ProcessedMessage } from '@omnis/shared';
+import type { NumericAlias } from '@omnis/shared';
 
 interface SidebarChatPanelProps {
   roomId: string;
@@ -17,12 +17,12 @@ interface SidebarChatPanelProps {
  * KEY DIFFERENCE from the full-page ChatRoom:
  * - Uses per-room message storage in sidebar-store (not the global room-store)
  * - Does NOT call resetRoom() on tab switch — messages persist per-room
- * - Manages its own WebSocket join/leave lifecycle independently
+ * - WebSocket messages are routed centrally via socket-manager
  */
 export function SidebarChatPanel({ roomId }: SidebarChatPanelProps) {
   const messages = useSidebarStore((s) => s.chatMessages[roomId] || []);
   const myAlias = useSidebarStore((s) => s.chatAliases[roomId]);
-  const { addMessage, setAlias } = useSidebarStore();
+  const { setAlias } = useSidebarStore();
   const bottomRef = useRef<HTMLDivElement>(null);
   const joinedRef = useRef<string | null>(null);
 
@@ -49,16 +49,7 @@ export function SidebarChatPanel({ roomId }: SidebarChatPanelProps) {
         }
       );
 
-      // Listen for new messages — only accept messages for THIS room
-      const handleNewMessage = (msg: ProcessedMessage & { roomId?: string }) => {
-        if (msg.roomId && msg.roomId !== roomId) return; // not for this room
-        addMessage(roomId, msg);
-      };
-      socket.on('new-message', handleNewMessage);
-
-      return () => {
-        socket.off('new-message', handleNewMessage);
-      };
+      return undefined;
     };
 
     // Fetch existing room state

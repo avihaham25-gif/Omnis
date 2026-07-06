@@ -60,11 +60,17 @@ export function connectSocket(): Socket {
 
   socket.on('new-message', (message: ProcessedMessage & { roomId?: string }) => {
     console.log('[Socket] Received new-message:', message.content?.slice(0, 30), 'roomId:', message.roomId);
-    // If this message belongs to a sidebar-managed chat, don't push to global store
-    // (the SidebarChatPanel handles it independently)
+    const currentRoomId = useSessionStore.getState().currentRoomId;
     const sidebarChats = useSidebarStore.getState().chats;
-    const isSidebarChat = message.roomId && sidebarChats.some(c => c.roomId === message.roomId);
-    if (!isSidebarChat) {
+
+    if (message.roomId) {
+      if (message.roomId === currentRoomId) {
+        useRoomStore.getState().addMessage(message);
+      }
+      if (sidebarChats.some((c) => c.roomId === message.roomId)) {
+        useSidebarStore.getState().addMessage(message.roomId, message);
+      }
+    } else if (currentRoomId) {
       useRoomStore.getState().addMessage(message);
     }
   });

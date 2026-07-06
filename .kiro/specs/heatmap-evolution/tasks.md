@@ -100,7 +100,7 @@ This plan implements the heatmap evolution feature in logical phases — shared 
     - **Validates: Requirements 5.5, 10.4**
     - Test file: `packages/frontend/__tests__/heatmap-timeline.prop.test.ts`
 
-- [~] 4. Checkpoint - Stores and logic
+- [ ] 4. Checkpoint - Stores and logic
   - Ensure all tests pass, ask the user if questions arise.
 
 - [x] 5. Tile Grid layout and component structure (Phase: Grid)
@@ -136,26 +136,26 @@ This plan implements the heatmap evolution feature in logical phases — shared 
     - _Requirements: 7.1, 8.1, 8.2, 8.3, 9.2_
 
 - [ ] 6. Filters UI (Phase: Filters)
-  - [~] 6.1 Create the FilterPanel and ConsensusFilter components
+  - [ ] 6.1 Create the FilterPanel and ConsensusFilter components
     - Create `src/components/Heatmap/FilterPanel.tsx` — container for all filter controls
     - Create `src/components/Heatmap/filters/ConsensusFilter.tsx` — radio group: all / strong consensus / polarized
     - Connect to filter-store; updates trigger re-render of TileGrid without page reload
     - _Requirements: 2.1, 2.4_
 
-  - [~] 6.2 Create the PopularityFilter component
+  - [ ] 6.2 Create the PopularityFilter component
     - Create `src/components/Heatmap/filters/PopularityFilter.tsx`
     - Implement dual range sliders for minimum open rooms and minimum participants
     - Connect to filter-store; updates trigger re-render without page reload
     - _Requirements: 3.1, 3.4_
 
-  - [~] 6.3 Create the PositionShiftFilter skeleton component
+  - [ ] 6.3 Create the PositionShiftFilter skeleton component
     - Create `src/components/Heatmap/filters/PositionShiftFilter.tsx`
     - Render a visually grayed-out, disabled slider/dropdown placeholder
     - Show tooltip on hover: "מסנן זה יופעל כשיצטברו מספיק נתונים"
     - Ensure modular code structure for future activation
     - _Requirements: 4.1, 4.2, 4.3_
 
-  - [~] 6.4 Wire filter state to TileGrid display
+  - [ ] 6.4 Wire filter state to TileGrid display
     - In HeatmapPage, compute filtered data using `applyFilters` with current filter-store state
     - Pass filtered `HeatmapTileState` to TileGrid
     - Display "אין נושאים התואמים את הפילטרים" message with reset button when filters yield zero tiles
@@ -170,24 +170,24 @@ This plan implements the heatmap evolution feature in logical phases — shared 
     - Test zero-results message displays with reset button
     - _Requirements: 2.1, 3.1, 4.1_
 
-- [~] 7. Checkpoint - Grid and Filters
+- [ ] 7. Checkpoint - Grid and Filters
   - Ensure all tests pass, ask the user if questions arise.
 
 - [ ] 8. Visual effects (Phase: Visual Effects)
-  - [~] 8.1 Implement color saturation rendering with D3
+  - [ ] 8.1 Implement color saturation rendering with D3
     - In HeatmapTile, use `d3.interpolateHsl` to map `consensusLevel` (0→1) to saturation of the super-topic's base hue
     - High consensus = vivid/saturated; polarized = desaturated
     - Ensure saturation always maps within [0, 1] range
     - _Requirements: 1.5_
 
-  - [~] 8.2 Create the WaveTexture component with animated SVG pattern
+  - [ ] 8.2 Create the WaveTexture component with animated SVG pattern
     - Create `src/components/Heatmap/WaveTexture.tsx`
     - Implement SVG `<defs><pattern>` with animated sine-wave `<path>` elements
     - Apply as semi-transparent overlay `<rect>` on tiles where `opinionChangeCount > 3`
     - Animate via `d3.timer()` shifting the path phase
     - _Requirements: 1.4, 10.3_
 
-  - [~] 8.3 Create the StarIcon component and favorites visual elevation
+  - [ ] 8.3 Create the StarIcon component and favorites visual elevation
     - Create `src/components/Heatmap/StarIcon.tsx` — clickable star toggle
     - Connect to favorites-store for toggle behavior
     - Apply visual elevation to favorited tiles: `grid-row: span 2` or CSS scale (1.1×) with glowing border — no color change
@@ -200,18 +200,18 @@ This plan implements the heatmap evolution feature in logical phases — shared 
     - Test saturation values are correct for boundary consensus levels (0, 0.5, 1.0)
     - _Requirements: 1.4, 1.5, 6.1, 6.2_
 
-- [~] 9. Checkpoint - Visual Effects
+- [ ] 9. Checkpoint - Visual Effects
   - Ensure all tests pass, ask the user if questions arise.
 
 - [ ] 10. Timeline slider (Phase: Timeline)
-  - [~] 10.1 Create the TimelineSlider component
+  - [ ] 10.1 Create the TimelineSlider component
     - Create `src/components/Heatmap/TimelineSlider.tsx`
     - Implement horizontal range input spanning earliest snapshot to current time
     - Display date/time label when positioned at a historical point
     - Hide the slider entirely if fewer than 2 snapshots exist
     - _Requirements: 5.1, 5.4_
 
-  - [~] 10.2 Wire timeline state to HeatmapPage data flow
+  - [ ] 10.2 Wire timeline state to HeatmapPage data flow
     - When `isLive === false`, fetch snapshot via `GET /api/heatmap/timeline/:timestamp` and display `snapshotData` instead of live heatmap-store data
     - When user drags slider to rightmost (max) position, set `isLive = true` and resume live data display
     - Show error message "לא ניתן לטעון נקודת זמן זו" inline if snapshot fetch fails
@@ -225,7 +225,7 @@ This plan implements the heatmap evolution feature in logical phases — shared 
     - _Requirements: 5.1, 5.4, 5.5_
 
 - [ ] 11. Real-time WebSocket integration
-  - [~] 11.1 Update useHeatmap hook for tile-based data and timeline gating
+  - [ ] 11.1 Update useHeatmap hook for tile-based data and timeline gating
     - Modify `src/hooks/useHeatmap.ts` to handle `SubTopicTile`-shaped WebSocket events
     - When `isLive === false`, buffer incoming WebSocket events without applying to display
     - When returning to live, apply buffered updates and resume real-time flow
@@ -233,7 +233,7 @@ This plan implements the heatmap evolution feature in logical phases — shared 
     - Handle `heatmap-pulse` event to set `isPulsing` on the target tile
     - _Requirements: 10.1, 10.2, 10.4_
 
-  - [~] 11.2 Update backend heatmap-events for opinion-change tracking and wave trigger
+  - [ ] 11.2 Update backend heatmap-events for opinion-change tracking and wave trigger
     - Modify `packages/backend/src/events/heatmap-events.ts`
     - Emit WebSocket event when consensus breach (>15% shift) detected to trigger wave texture
     - Increment `opinion_change_count` on sub-topic when direction changes
@@ -247,7 +247,7 @@ This plan implements the heatmap evolution feature in logical phases — shared 
     - Test new sub-topic from chat activity appears as tile after WebSocket event
     - _Requirements: 10.1, 10.2, 10.3, 10.4_
 
-- [~] 12. Final checkpoint
+- [ ] 12. Final checkpoint
   - Ensure all tests pass, ask the user if questions arise.
 
 ## Notes

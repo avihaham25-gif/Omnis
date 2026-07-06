@@ -15,7 +15,7 @@ describe('App', () => {
     const heatmapLinks = screen.getAllByText('מפת חום');
     expect(heatmapLinks.length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('חדרי דיון')).toBeInTheDocument();
-    expect(screen.getByText('מאגר ידע')).toBeInTheDocument();
+    expect(screen.getByText('מאגר הידע')).toBeInTheDocument();
   });
 
   it('should render the heatmap page by default', () => {

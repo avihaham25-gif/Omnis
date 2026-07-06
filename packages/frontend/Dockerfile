@@ -27,8 +27,8 @@ FROM nginx:alpine
 # Copy built static files
 COPY --from=builder /app/packages/frontend/dist /usr/share/nginx/html
 
-# SPA fallback — all routes serve index.html
-RUN printf 'server {\n  listen 80;\n  root /usr/share/nginx/html;\n  location / {\n    try_files $uri $uri/ /index.html;\n  }\n}\n' > /etc/nginx/conf.d/default.conf
+# SPA fallback + reverse proxy for API and baseline assumptions JSON
+RUN printf 'server {\n  listen 80;\n  root /usr/share/nginx/html;\n  location /data/assumptions/ {\n    proxy_pass http://backend:3000;\n    proxy_http_version 1.1;\n    proxy_set_header Host $host;\n  }\n  location /api/ {\n    proxy_pass http://backend:3000;\n    proxy_http_version 1.1;\n    proxy_set_header Host $host;\n  }\n  location / {\n    try_files $uri $uri/ /index.html;\n  }\n}\n' > /etc/nginx/conf.d/default.conf
 
 EXPOSE 80
 CMD ["nginx", "-g", "daemon off;"]

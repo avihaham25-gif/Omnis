@@ -1,3 +1,5 @@
+import { isExternalUrl, assumptionsFilenameFromLink, resolveAssumptionsDocumentUrl } from '../../utils/document-links';
+
 interface ParticipantRating {
   alias: number;
   subTopicStars: number;
@@ -13,10 +15,13 @@ interface ReportSummary {
   participant_ratings: ParticipantRating[];
   conclusions: string[];
   consensus_level: number;
+  assumptions_document_link?: string | null;
 }
 
 interface SummaryReportCardProps {
   report: ReportSummary;
+  superTopicName?: string;
+  subTopicName?: string;
   isExpanded: boolean;
   onToggle: () => void;
 }
@@ -25,8 +30,9 @@ interface SummaryReportCardProps {
  * SummaryReportCard — dark mode card showing one discussion summary.
  *
  * DRILL-DOWN DESIGN:
- * Shows thematic data only: sub-topic, duration, participant count,
- * aggregate star distribution, and conclusions.
+ * Top row: Super Topic name
+ * Bottom row: Sub Topic / Room name
+ * Shows thematic data: duration, participant count, star distribution, conclusions.
  *
  * PRIVACY:
  * - Shows participant COUNT, never identities
@@ -34,7 +40,7 @@ interface SummaryReportCardProps {
  * - No session tokens or alias-to-identity mappings shown
  * - Conclusions are thematic (from AI Mediator processing)
  */
-export function SummaryReportCard({ report, isExpanded, onToggle }: SummaryReportCardProps) {
+export function SummaryReportCard({ report, superTopicName, subTopicName, isExpanded, onToggle }: SummaryReportCardProps) {
   const startDate = new Date(report.start_time).toLocaleDateString('he-IL');
   const consensusPercent = Math.round(report.consensus_level * 100);
 
@@ -42,7 +48,7 @@ export function SummaryReportCard({ report, isExpanded, onToggle }: SummaryRepor
   const starDistribution = [1, 2, 3, 4, 5]
     .map(stars => ({
       stars,
-      count: report.participant_ratings.filter(
+      count: (report.participant_ratings ?? []).filter(
         r => Math.round(r.subTopicStars) === stars,
       ).length,
     }))
@@ -50,6 +56,21 @@ export function SummaryReportCard({ report, isExpanded, onToggle }: SummaryRepor
 
   return (
     <article className="card p-4 transition-all duration-200" role="article">
+      {/* Topic labels — always visible */}
+      {(superTopicName || subTopicName) && (
+        <div className="mb-2 space-y-0.5">
+          {superTopicName && (
+            <p className="text-xs font-semibold text-accent-bright truncate">
+              {superTopicName}
+            </p>
+          )}
+          {subTopicName && (
+            <p className="text-xs text-accent-muted truncate">
+              {subTopicName}
+            </p>
+          )}
+        </div>
+      )}
       {/* Header — click to expand/collapse */}
       <div
         className="flex items-start justify-between cursor-pointer"
@@ -121,6 +142,36 @@ export function SummaryReportCard({ report, isExpanded, onToggle }: SummaryRepor
               </ul>
             </div>
           )}
+
+          {/* Baseline assumptions document reference */}
+          {report.assumptions_document_link && (() => {
+            const assumptionsUrl = isExternalUrl(report.assumptions_document_link)
+              ? report.assumptions_document_link
+              : resolveAssumptionsDocumentUrl(
+                  assumptionsFilenameFromLink(report.assumptions_document_link)
+                );
+            if (!assumptionsUrl) return null;
+            return (
+            <div className="pt-1">
+              <p className="text-xs text-accent-dim mb-1">מסמך הנחות יסוד:</p>
+              <a
+                href={assumptionsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-xs text-accent-muted hover:text-accent underline break-all"
+              >
+                {isExternalUrl(report.assumptions_document_link)
+                  ? report.assumptions_document_link
+                  : 'צפייה במסמך הנחות יסוד'}
+              </a>
+              {!isExternalUrl(report.assumptions_document_link) && (
+                <p className="text-[10px] text-accent-dim font-mono mt-1 break-all">
+                  {assumptionsFilenameFromLink(report.assumptions_document_link)}
+                </p>
+              )}
+            </div>
+            );
+          })()}
         </div>
       )}
     </article>
