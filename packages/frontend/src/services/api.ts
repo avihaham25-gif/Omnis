@@ -1,4 +1,5 @@
 import type { RoomDiscoveryResponse } from '@omnis/shared';
+import { getStoredSessionToken, setSessionTokenEverywhere } from '../stores/session-store';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:3000';
 
@@ -7,7 +8,7 @@ const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:3000';
  * Reads token from sessionStorage for persistence across page reloads.
  */
 function getToken(): string | null {
-  return sessionStorage.getItem('session_token');
+  return getStoredSessionToken();
 }
 
 async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
@@ -22,7 +23,7 @@ async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
   if (res.status === 401 && path !== '/api/session') {
     try {
       const session = await apiFetch<{ token: string }>('/api/session', { method: 'POST' });
-      sessionStorage.setItem('session_token', session.token);
+      setSessionTokenEverywhere(session.token);
       // Retry the original request with the new token
       const retryHeaders: Record<string, string> = {
         'Content-Type': 'application/json',

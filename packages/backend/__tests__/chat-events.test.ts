@@ -71,36 +71,14 @@ vi.mock('../src/services/chat-room-manager.js', () => ({
   }),
 }));
 
-// Mock ai-mediator
-vi.mock('../src/services/ai-mediator.js', () => ({
-  processMessage: vi.fn().mockResolvedValue({
-    content: 'Processed message content',
-    senderAlias: 3,
-    processingType: 'transformed',
-    timestamp: new Date(),
-  }),
-  detectPII: vi.fn(),
-  detectProfessionalInfo: vi.fn(),
-  detectOffensiveContent: vi.fn(),
-  rewriteMessage: vi.fn(),
-  transformMessage: vi.fn(),
-  onTimeout: vi.fn(),
-  onInvalidResponse: vi.fn(),
-  onRateLimit: vi.fn(),
-  onProlongedOutage: vi.fn(),
-  resetFailureCounter: vi.fn(),
-  getQueueSize: vi.fn(),
-}));
-
 import { Server as SocketIOServer } from 'socket.io';
 import { createServer } from 'node:http';
 import { io as ioc, Socket as ClientSocket } from 'socket.io-client';
 import { registerChatEvents } from '../src/events/chat-events.js';
 import { validateSession, getAlias } from '../src/services/session-manager.js';
 import { joinRoom, leaveRoom, getRoomState } from '../src/services/chat-room-manager.js';
-import { processMessage } from '../src/services/ai-mediator.js';
 import { redis } from '../src/redis/index.js';
-import { serialize } from '../src/redis/index.js';
+import { serialize, deserialize } from '../src/redis/index.js';
 import type { ProcessedMessage } from '@omnis/shared';
 
 describe('Chat WebSocket Events', () => {
@@ -135,14 +113,6 @@ describe('Chat WebSocket Events', () => {
       status: 'active',
       createdAt: '2024-01-01T00:00:00.000Z',
     });
-    vi.mocked(processMessage).mockReset().mockResolvedValue({
-      content: 'Processed message content',
-      senderAlias: 3,
-      processingType: 'transformed',
-      timestamp: new Date(),
-    });
-    vi.mocked(redis.hget).mockReset().mockResolvedValue(null);
-    vi.mocked(redis.lrange).mockReset().mockResolvedValue([]);
     vi.mocked(redis.rpush).mockReset().mockResolvedValue(1);
 
     // Create fresh server
@@ -266,16 +236,6 @@ describe('Chat WebSocket Events', () => {
   });
 
   describe('send-message', () => {
-    function setupRedisForSendMessage() {
-      vi.mocked(getAlias).mockResolvedValue(3);
-      vi.mocked(redis.hget).mockImplementation(async (_key: string, field?: string) => {
-        if (field === 'systemPrompt') return serialize({ clauses: [{ content: 'Test' }] });
-        if (field === 'subTopicId') return 'sub-1';
-        return null;
-      });
-      vi.mocked(redis.lrange).mockResolvedValue([]);
-    }
-
     it('should emit message-processing to sender', async () => {
       const client = createClient('valid-token');
       client.connect();
@@ -289,8 +249,6 @@ describe('Chat WebSocket Events', () => {
         client.emit('join-room', { roomId: 'room-1' }, () => resolve());
       });
 
-      setupRedisForSendMessage();
-
       const processingPromise = waitForEvent(client, 'message-processing');
 
       client.emit('send-message', { roomId: 'room-1', content: 'Hello world' });
@@ -301,7 +259,7 @@ describe('Chat WebSocket Events', () => {
       client.disconnect();
     });
 
-    it('should process message through AI pipeline', async () => {
+    it('should broadcast raw message content directly without AI mediation', async () => {
       const client = createClient('valid-token');
       client.connect();
 
@@ -309,27 +267,18 @@ describe('Chat WebSocket Events', () => {
         client.on('connect', () => resolve());
       });
 
-      // Join room first
       await new Promise<void>((resolve) => {
         client.emit('join-room', { roomId: 'room-1' }, () => resolve());
       });
 
-      setupRedisForSendMessage();
-
-      // Wait for the new-message broadcast (comes after processing)
       const newMessagePromise = waitForEvent(client, 'new-message');
 
       client.emit('send-message', { roomId: 'room-1', content: 'Test message' });
 
-      await newMessagePromise;
-
-      expect(processMessage).toHaveBeenCalledWith(
-        { content: 'Test message', roomId: 'room-1', senderAlias: 3 },
-        expect.objectContaining({
-          subTopicId: 'sub-1',
-          discussionPhase: 'opening',
-        })
-      );
+      const msg = await newMessagePromise as ProcessedMessage;
+      expect(msg.content).toBe('Test message');
+      expect(msg.senderAlias).toBe(3);
+      expect(msg.processingType).toBe('transformed');
 
       client.disconnect();
     });
@@ -346,28 +295,19 @@ describe('Chat WebSocket Events', () => {
         client.emit('join-room', { roomId: 'room-1' }, () => resolve());
       });
 
-      setupRedisForSendMessage();
-
       const newMessagePromise = waitForEvent(client, 'new-message');
 
-      client.emit('send-message', { roomId: 'room-1', content: 'Test' });
+      client.emit('send-message', { roomId: 'room-1', content: 'Hello everyone' });
 
       const msg = await newMessagePromise as ProcessedMessage;
-      expect(msg.content).toBe('Processed message content');
+      expect(msg.content).toBe('Hello everyone');
       expect(msg.senderAlias).toBe(3);
       expect(msg.processingType).toBe('transformed');
 
       client.disconnect();
     });
 
-    it('should NOT broadcast filtered messages', async () => {
-      vi.mocked(processMessage).mockResolvedValue({
-        content: '',
-        senderAlias: 3,
-        processingType: 'filtered',
-        timestamp: new Date(),
-      });
-
+    it('should store message in Redis', async () => {
       const client = createClient('valid-token');
       client.connect();
 
@@ -378,39 +318,10 @@ describe('Chat WebSocket Events', () => {
       await new Promise<void>((resolve) => {
         client.emit('join-room', { roomId: 'room-1' }, () => resolve());
       });
-
-      setupRedisForSendMessage();
-
-      const filteredPromise = waitForEvent(client, 'message-filtered');
-
-      client.emit('send-message', { roomId: 'room-1', content: 'Offensive content' });
-
-      const filtered = await filteredPromise;
-      expect(filtered).toEqual({
-        roomId: 'room-1',
-        reason: 'Message contained inappropriate content and was not sent.',
-      });
-
-      client.disconnect();
-    });
-
-    it('should store processed message in Redis', async () => {
-      const client = createClient('valid-token');
-      client.connect();
-
-      await new Promise<void>((resolve) => {
-        client.on('connect', () => resolve());
-      });
-
-      await new Promise<void>((resolve) => {
-        client.emit('join-room', { roomId: 'room-1' }, () => resolve());
-      });
-
-      setupRedisForSendMessage();
 
       const newMessagePromise = waitForEvent(client, 'new-message');
 
-      client.emit('send-message', { roomId: 'room-1', content: 'Test' });
+      client.emit('send-message', { roomId: 'room-1', content: 'Stored text' });
 
       await newMessagePromise;
 
@@ -418,6 +329,11 @@ describe('Chat WebSocket Events', () => {
         'messages:room-1',
         expect.any(String)
       );
+
+      const stored = vi.mocked(redis.rpush).mock.calls[0][1] as string;
+      const parsed = deserialize<ProcessedMessage>(stored);
+      expect(parsed.content).toBe('Stored text');
+      expect(parsed.senderAlias).toBe(3);
 
       client.disconnect();
     });

@@ -53,7 +53,7 @@ export function RoomsPage() {
 
   const handleJoinRoom = useCallback(
     (room: DiscoverableRoom) => {
-      addChat(room.id, room.subTopicName);
+      addChat(room.id, room.subTopicName, room.superTopicName);
     },
     [addChat],
   );

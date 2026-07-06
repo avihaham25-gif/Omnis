@@ -9,6 +9,8 @@ interface RoomState {
   roomStatus: 'active' | 'voting' | 'closing' | null;
   myAlias: NumericAlias | null;
   baselineAssumptionsId: string | null;
+  superTopicName: string | null;
+  subTopicName: string | null;
 
   // Actions
   setParticipants: (participants: NumericAlias[]) => void;
@@ -19,6 +21,7 @@ interface RoomState {
   setRoomStatus: (status: 'active' | 'voting' | 'closing' | null) => void;
   setMyAlias: (alias: NumericAlias | null) => void;
   setBaselineAssumptionsId: (id: string | null) => void;
+  setTopicNames: (superTopicName: string, subTopicName: string) => void;
   addParticipant: (alias: NumericAlias) => void;
   removeParticipant: (alias: NumericAlias) => void;
   resetRoom: () => void;
@@ -32,6 +35,8 @@ export const useRoomStore = create<RoomState>((set) => ({
   roomStatus: null,
   myAlias: null,
   baselineAssumptionsId: null,
+  superTopicName: null,
+  subTopicName: null,
 
   setParticipants: (participants) => set({ participants }),
   setMessages: (messages) => set({ messages }),
@@ -41,6 +46,7 @@ export const useRoomStore = create<RoomState>((set) => ({
   setRoomStatus: (status) => set({ roomStatus: status }),
   setMyAlias: (alias) => set({ myAlias: alias }),
   setBaselineAssumptionsId: (id) => set({ baselineAssumptionsId: id }),
+  setTopicNames: (superTopicName, subTopicName) => set({ superTopicName, subTopicName }),
   addParticipant: (alias) =>
     set((state) => ({
       participants: state.participants.includes(alias)
@@ -60,5 +66,7 @@ export const useRoomStore = create<RoomState>((set) => ({
       roomStatus: null,
       myAlias: null,
       baselineAssumptionsId: null,
+      superTopicName: null,
+      subTopicName: null,
     }),
 }));

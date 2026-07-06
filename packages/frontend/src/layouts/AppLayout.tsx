@@ -5,6 +5,7 @@ import { CreateRoom } from '../components/ChatRoom/CreateRoom';
 import { SidebarChatPanel } from '../components/ChatRoom/SidebarChatPanel';
 import { useSidebarStore } from '../stores/sidebar-store';
 import { api } from '../services/api';
+import { getStoredSessionToken, setSessionTokenEverywhere } from '../stores/session-store';
 
 /**
  * Main application layout:
@@ -30,11 +31,11 @@ export function AppLayout() {
         throw new Error('יש לבחור נושא ותת-נושא לפני יצירת חדר');
       }
 
-      let token = sessionStorage.getItem('session_token');
+      let token = getStoredSessionToken();
       if (!token) {
         const session = await api.createSession();
         token = session.token;
-        sessionStorage.setItem('session_token', token);
+        setSessionTokenEverywhere(token);
       }
 
       // Resolve the user's selected topic + sub-topic into a real sub_topic_id
@@ -42,7 +43,7 @@ export function AppLayout() {
       const room = await api.createRoom(subTopicId, prompt) as { id: string };
       setShowCreateRoom(false);
       setIsCreating(false);
-      addChat(room.id, subTopic || topic);
+      addChat(room.id, subTopic.trim() || topic, topic);
     } catch (err) {
       setIsCreating(false);
       const message = err instanceof Error ? err.message : 'שגיאה ביצירת החדר';

@@ -1,5 +1,24 @@
 import { create } from 'zustand';
 
+export const SESSION_TOKEN_KEY = 'session_token';
+
+/** Read persisted token (canonical source for HTTP + WebSocket auth). */
+export function getStoredSessionToken(): string | null {
+  return sessionStorage.getItem(SESSION_TOKEN_KEY);
+}
+
+/** Keep sessionStorage and Zustand in sync. */
+export function setSessionTokenEverywhere(token: string): void {
+  sessionStorage.setItem(SESSION_TOKEN_KEY, token);
+  useSessionStore.getState().setSessionToken(token);
+}
+
+/** Drop only the auth token — room UI state is preserved. */
+export function clearSessionToken(): void {
+  sessionStorage.removeItem(SESSION_TOKEN_KEY);
+  useSessionStore.setState({ sessionToken: null });
+}
+
 interface SessionState {
   sessionToken: string | null;
   activeRooms: string[];

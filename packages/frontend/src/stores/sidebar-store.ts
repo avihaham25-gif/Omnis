@@ -4,6 +4,7 @@ import type { ProcessedMessage, NumericAlias } from '@omnis/shared';
 interface SidebarChat {
   roomId: string;
   subTopicName: string;
+  superTopicName?: string;
 }
 
 interface SidebarStore {
@@ -13,7 +14,7 @@ interface SidebarStore {
   chatMessages: Record<string, ProcessedMessage[]>;
   /** Per-room alias — key is roomId */
   chatAliases: Record<string, NumericAlias | null>;
-  addChat: (roomId: string, subTopicName: string) => void;
+  addChat: (roomId: string, subTopicName: string, superTopicName?: string) => void;
   removeChat: (roomId: string) => void;
   setActiveChat: (roomId: string | null) => void;
   addMessage: (roomId: string, message: ProcessedMessage) => void;
@@ -25,14 +26,14 @@ export const useSidebarStore = create<SidebarStore>((set) => ({
   activeChat: null,
   chatMessages: {},
   chatAliases: {},
-  addChat: (roomId, subTopicName) =>
+  addChat: (roomId, subTopicName, superTopicName) =>
     set((state) => {
       if (state.chats.length >= 5) return state;
       if (state.chats.find((c) => c.roomId === roomId)) {
         return { activeChat: roomId };
       }
       return {
-        chats: [...state.chats, { roomId, subTopicName }],
+        chats: [...state.chats, { roomId, subTopicName, superTopicName }],
         activeChat: roomId,
         chatMessages: { ...state.chatMessages, [roomId]: [] },
         chatAliases: { ...state.chatAliases, [roomId]: null },

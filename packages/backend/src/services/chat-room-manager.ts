@@ -26,6 +26,8 @@ import { saveBaselineAssumptions, deleteBaselineAssumptions } from './baseline-a
 export interface PublicRoomState {
   id: string;
   subTopicId: string;
+  subTopicName: string;
+  superTopicName: string;
   systemPrompt: SystemPrompt;
   participants: NumericAlias[];  // Only alias numbers, NO tokens
   status: 'active' | 'voting' | 'closing';
@@ -606,9 +608,21 @@ export async function getRoomState(roomId: string): Promise<PublicRoomState | nu
     baselineAssumptionsId = roomMetaResult.rows[0]?.baseline_assumptions_id ?? null;
   }
 
+  const topicResult = await pool.query<{ sub_topic_name: string; super_topic_name: string }>(
+    `SELECT st.name AS sub_topic_name, sup.name AS super_topic_name
+     FROM sub_topics st
+     JOIN super_topics sup ON sup.id = st.super_topic_id
+     WHERE st.id = $1`,
+    [subTopicId]
+  );
+  const subTopicName = topicResult.rows[0]?.sub_topic_name ?? '';
+  const superTopicName = topicResult.rows[0]?.super_topic_name ?? '';
+
   return {
     id: roomId,
     subTopicId,
+    subTopicName,
+    superTopicName,
     systemPrompt,
     participants,  // Only numbers [1, 3, 4] — no tokens
     status: status as 'active' | 'voting' | 'closing',
